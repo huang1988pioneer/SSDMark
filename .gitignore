@@ -1,6 +1,7 @@
 ## Build
 bin/
 obj/
+release/
 [Bb]uild/
 [Dd]ebug/
 [Rr]elease/
