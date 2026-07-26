@@ -1,0 +1,39 @@
+<UserControl x:Class="SSDMark.Controls.SpeedGaugeControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinWidth="160" MinHeight="130">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="TitleText" Grid.Row="0"
+                   Text="最大讀取速度"
+                   FontSize="12" Foreground="#FF8B9BB4"
+                   HorizontalAlignment="Center" Margin="0,0,0,4"/>
+
+        <Grid Grid.Row="1" x:Name="GaugeHost" MinHeight="100">
+            <Canvas x:Name="GaugeCanvas" ClipToBounds="False"
+                    SizeChanged="GaugeCanvas_SizeChanged"/>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,18,0,0">
+                <TextBlock x:Name="ValueText" Text="—"
+                           FontSize="28" FontWeight="Bold"
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                           Foreground="#FFE8EEF7"
+                           HorizontalAlignment="Center"/>
+                <TextBlock x:Name="UnitText" Text="MB/s"
+                           FontSize="11" Foreground="#FF8B9BB4"
+                           HorizontalAlignment="Center" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="16,0,16,0">
+            <TextBlock x:Name="MinLabel" Text="0" FontSize="10" Foreground="#FF5A6A82"
+                       HorizontalAlignment="Left"/>
+            <TextBlock x:Name="MaxLabel" Text="8000" FontSize="10" Foreground="#FF5A6A82"
+                       HorizontalAlignment="Right"/>
+        </Grid>
+    </Grid>
+</UserControl>
