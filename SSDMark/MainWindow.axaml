@@ -28,7 +28,7 @@
             </Border>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="SSDMark" FontSize="15" FontWeight="Bold"/>
-              <TextBlock Text="v1.0.0 · Avalonia" FontSize="10" Foreground="{StaticResource MutedDim}"/>
+              <TextBlock Text="v1.2.0 · Avalonia" FontSize="10" Foreground="{StaticResource MutedDim}"/>
             </StackPanel>
           </StackPanel>
         </Border>
@@ -36,7 +36,7 @@
         <Border DockPanel.Dock="Top" Padding="14,6,14,10">
           <StackPanel>
             <TextBlock Text="磁碟區選擇" Classes="section" Margin="4,0,0,8"/>
-            <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto"
+            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
               <StackPanel x:Name="DriveListPanel"/>
             </ScrollViewer>

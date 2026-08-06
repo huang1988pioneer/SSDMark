@@ -64,58 +64,135 @@ public partial class MainWindow : Window
         _drives.Clear();
         _driveButtons.Clear();
 
-        foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady &&
-                 d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Unknown or DriveType.Network))
+        List<DriveInfo> volumes;
+        try
         {
-            // On macOS many volumes report as Fixed; skip tiny pseudo volumes
-            if (!OperatingSystem.IsWindows() && d.TotalSize < 64L * 1024 * 1024)
-                continue;
-
-            string label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? d.DriveType.ToString() : d.VolumeLabel;
-            string model = "";
-            try
-            {
-                var det = DriveInfoService.GetDetails(d.Name);
-                if (!string.IsNullOrWhiteSpace(det.Model))
-                    model = det.Model!;
-            }
-            catch { /* ignore */ }
-
-            string rootDisplay = FormatRoot(d.Name);
-            string display = string.IsNullOrEmpty(model)
-                ? $"{rootDisplay}  {label}"
-                : $"{rootDisplay}  {label}  ({model})";
-
-            var item = new DriveItem
-            {
-                Root = d.Name,
-                Display = display,
-                ShortLabel = $"{rootDisplay}  {label}",
-                Info = d
-            };
-            _drives.Add(item);
-
-            var btn = new Button
-            {
-                Classes = { "drive" },
-                Tag = item,
-                Content = BuildDriveContent(item, false)
-            };
-            ToolTip.SetTip(btn, display);
-            btn.Click += DriveItem_Click;
-            _driveButtons[btn] = item;
-            DriveListPanel.Children.Add(btn);
+            volumes = DriveInfoService.ListBenchmarkVolumes();
+        }
+        catch (Exception ex)
+        {
+            SidebarHint.Text = "磁碟列舉失敗: " + ex.Message;
+            ClearDriveInfo();
+            return;
         }
 
+        foreach (var d in volumes)
+        {
+            try
+            {
+                // Canonical root for tests: prefer DriveInfo.Name as-is
+                string root = d.Name;
+                string label = "磁碟";
+                string model = "";
+                long total = 0;
+                try
+                {
+                    var det = DriveInfoService.GetDetails(root);
+                    root = string.IsNullOrWhiteSpace(det.Root) ? root : det.Root;
+                    total = det.TotalSize;
+                    label = !string.IsNullOrWhiteSpace(det.VolumeLabel)
+                        ? det.VolumeLabel!
+                        : FriendlyLabelFromRoot(root);
+                    if (!string.IsNullOrWhiteSpace(det.Model) &&
+                        !string.Equals(det.Model, label, StringComparison.OrdinalIgnoreCase))
+                        model = det.Model!;
+                }
+                catch
+                {
+                    label = FriendlyLabelFromRoot(root);
+                    try { total = d.TotalSize; } catch { /* ignore */ }
+                }
+
+                // Short label: volume name only (e.g. "adata") — easy to spot
+                string sizeHint = total > 0 ? $" · {FormatBytes(total)}" : "";
+                string shortLabel = label + sizeHint;
+                string display = string.IsNullOrEmpty(model)
+                    ? $"{label}  ({FormatRoot(root)})"
+                    : $"{label}  ({FormatRoot(root)})  [{model}]";
+
+                var item = new DriveItem
+                {
+                    Root = root,
+                    Display = display,
+                    ShortLabel = shortLabel,
+                    Info = d
+                };
+                _drives.Add(item);
+
+                var btn = new Button
+                {
+                    Classes = { "drive" },
+                    Tag = item,
+                    Content = BuildDriveContent(item, false)
+                };
+                ToolTip.SetTip(btn, display);
+                btn.Click += DriveItem_Click;
+                _driveButtons[btn] = item;
+                DriveListPanel.Children.Add(btn);
+            }
+            catch
+            {
+                // one bad volume must not drop the rest
+            }
+        }
+
+        SidebarHint.Text = _drives.Count == 0
+            ? "未發現可測試磁碟區"
+            : string.Join(" · ", _drives.Select(x =>
+            {
+                string n = DriveInfoService.NormalizeRootKey(x.Root);
+                return n.StartsWith("/Volumes/", StringComparison.Ordinal)
+                    ? n["/Volumes/".Length..]
+                    : FriendlyLabelFromRoot(x.Root);
+            }));
+
         DriveItem? pick = _drives.FirstOrDefault(d =>
-            string.Equals(d.Root, prevRoot, StringComparison.OrdinalIgnoreCase))
-            ?? _drives.FirstOrDefault(d => d.Root == "/" || d.Root.StartsWith("/Users", StringComparison.Ordinal))
+                RootsEqual(d.Root, prevRoot))
+            ?? PreferDefaultDrive(_drives)
             ?? _drives.FirstOrDefault();
 
         if (pick != null)
             SelectDrive(pick);
         else
             ClearDriveInfo();
+    }
+
+    private static string FriendlyLabelFromRoot(string root)
+    {
+        string key = DriveInfoService.NormalizeRootKey(root);
+        if (key.StartsWith("/Volumes/", StringComparison.Ordinal))
+            return key["/Volumes/".Length..];
+        if (key == "/System/Volumes/Data") return "Macintosh HD - Data";
+        if (key == "/") return "Macintosh HD";
+        string leaf = IoPath.GetFileName(key);
+        return string.IsNullOrEmpty(leaf) ? key : leaf;
+    }
+
+    private static bool RootsEqual(string? a, string? b)
+    {
+        if (a is null || b is null) return false;
+        return string.Equals(
+            DriveInfoService.NormalizeRootKey(a),
+            DriveInfoService.NormalizeRootKey(b),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static DriveItem? PreferDefaultDrive(List<DriveItem> drives)
+    {
+        // Prefer real external volumes under /Volumes (skip tiny disk images when possible)
+        return drives
+                   .Where(d => DriveInfoService.NormalizeRootKey(d.Root)
+                       .StartsWith("/Volumes/", StringComparison.Ordinal))
+                   .OrderByDescending(d =>
+                   {
+                       try { return d.Info.TotalSize; }
+                       catch { return 0L; }
+                   })
+                   .FirstOrDefault()
+               ?? drives.FirstOrDefault(d =>
+                   RootsEqual(d.Root, "/System/Volumes/Data"))
+               ?? drives.FirstOrDefault(d =>
+                   RootsEqual(d.Root, "/") || d.Root.StartsWith("/Users", StringComparison.Ordinal));
     }
 
     private static string FormatRoot(string name)
@@ -130,6 +207,10 @@ public partial class MainWindow : Window
     private static StackPanel BuildDriveContent(DriveItem item, bool selected)
     {
         var fg = selected ? DriveSelectedFg : DriveNormalFg;
+        // Show friendly name first (e.g. "adata · 477 GB"), never bury it under a long path
+        string text = item.ShortLabel;
+        if (text.Length > 32)
+            text = text[..32] + "…";
         return new StackPanel
         {
             Orientation = Avalonia.Layout.Orientation.Horizontal,
@@ -147,10 +228,9 @@ public partial class MainWindow : Window
                 },
                 new TextBlock
                 {
-                    Text = item.ShortLabel.Length > 28
-                        ? item.ShortLabel[..28] + "…"
-                        : item.ShortLabel,
+                    Text = text,
                     FontSize = 12,
+                    FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal,
                     Foreground = fg,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
@@ -191,13 +271,16 @@ public partial class MainWindow : Window
     private void ApplyDriveInfo(DriveDetails d)
     {
         string letter = FormatRoot(d.Root);
-        string label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "本機磁碟" : d.VolumeLabel;
+        string label = string.IsNullOrWhiteSpace(d.VolumeLabel)
+            ? FriendlyLabelFromRoot(d.Root)
+            : d.VolumeLabel;
         string model = string.IsNullOrWhiteSpace(d.Model) ? "" : d.Model!;
 
-        DriveLetterBig.Text = letter.Length > 12 ? letter[^12..] : letter;
+        // Big title: volume name (adata), not a clipped path
+        DriveLetterBig.Text = label.Length > 18 ? label[..18] + "…" : label;
         HeaderSub.Text = string.IsNullOrEmpty(model)
-            ? $"{letter} · {label}"
-            : $"{letter} · {label}（{model}）";
+            ? letter
+            : $"{letter} · {model}";
 
         InfoModel.Text = string.IsNullOrWhiteSpace(d.Model) ? "—" : d.Model!;
         InfoInterface.Text = string.IsNullOrWhiteSpace(d.InterfaceType) ? "—" : d.InterfaceType!;

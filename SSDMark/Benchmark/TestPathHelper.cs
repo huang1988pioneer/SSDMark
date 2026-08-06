@@ -11,12 +11,21 @@ internal static class TestPathHelper
     {
         string root = NormalizeRoot(driveRoot);
 
+        // Prefer a dedicated folder on the selected volume
         string appDir = Path.Combine(root, "SSDMark");
-        if (TryEnsureWritable(appDir))
+        if (TryEnsureWritable(appDir) && IsPathOnVolume(appDir, root))
             return appDir;
 
+        // Volume root itself (some ExFAT mounts disallow certain folder patterns)
+        string rootDir = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(rootDir)) rootDir = "/";
+        if (TryEnsureWritable(rootDir) && IsPathOnVolume(rootDir, root))
+            return rootDir;
+
+        // Only fall back to temp/profile when they truly live on the same volume
+        // (never use system temp for /Volumes/external — that was the adata bug)
         string temp = Path.GetTempPath();
-        if (SameRoot(temp, root))
+        if (SameVolume(temp, root))
         {
             string tempDir = Path.Combine(temp, "SSDMark");
             if (TryEnsureWritable(tempDir))
@@ -24,7 +33,7 @@ internal static class TestPathHelper
         }
 
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (SameRoot(profile, root))
+        if (!string.IsNullOrEmpty(profile) && SameVolume(profile, root))
         {
             string profileDir = Path.Combine(profile, "SSDMark");
             if (TryEnsureWritable(profileDir))
@@ -32,23 +41,36 @@ internal static class TestPathHelper
         }
 
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(local) && SameRoot(local, root))
+        if (!string.IsNullOrEmpty(local) && SameVolume(local, root))
         {
             string localDir = Path.Combine(local, "SSDMark");
             if (TryEnsureWritable(localDir))
                 return localDir;
         }
 
-        // On macOS, many volumes mount under /Volumes/… — try root of that volume
-        if (TryEnsureWritable(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
-            return root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        return root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        throw new IOException(
+            $"無法在選定磁碟區寫入測試檔：{root}\n" +
+            "請確認磁碟已掛載、可寫入，且有足夠空間。");
     }
 
     public static string GetTestFilePath(string driveRoot, string fileName)
-        => Path.Combine(GetTestDirectory(driveRoot), fileName);
+    {
+        string path = Path.Combine(GetTestDirectory(driveRoot), fileName);
+        string root = NormalizeRoot(driveRoot);
+        if (!IsPathOnVolume(path, root))
+        {
+            throw new IOException(
+                $"測試路徑不在選定磁碟上。\n" +
+                $"選定：{root}\n實際：{path}\n" +
+                "（若出現此錯誤，表示路徑解析有誤，請回報。）");
+        }
+        return path;
+    }
 
+    /// <summary>
+    /// Normalize a drive/volume root. On Unix, Path.GetPathRoot always returns "/"
+    /// so we must preserve /Volumes/Name and /System/Volumes/Data explicitly.
+    /// </summary>
     public static string NormalizeRoot(string driveRoot)
     {
         if (string.IsNullOrWhiteSpace(driveRoot))
@@ -58,56 +80,102 @@ internal static class TestPathHelper
                 : "/";
         }
 
-        string root = Path.GetPathRoot(driveRoot.Trim()) ?? driveRoot;
-        if (string.IsNullOrEmpty(root))
-            root = driveRoot;
+        driveRoot = driveRoot.Trim();
 
-        // On Unix, Path.GetPathRoot("/") is "/" — keep as-is
         if (OperatingSystem.IsWindows())
         {
-            if (!root.EndsWith('\\') && !root.EndsWith('/'))
-                root += Path.DirectorySeparatorChar;
-        }
-        else if (root != "/" && !root.EndsWith(Path.DirectorySeparatorChar))
-        {
-            // /Volumes/Data → keep without forcing trailing slash for Path.Combine
-            // but DriveInfo.Name often ends with /
-            if (!root.EndsWith('/'))
-                root += "/";
+            string winRoot = Path.GetPathRoot(driveRoot) ?? driveRoot;
+            if (!winRoot.EndsWith('\\') && !winRoot.EndsWith('/'))
+                winRoot += Path.DirectorySeparatorChar;
+            return winRoot;
         }
 
-        return root;
+        // ── Unix / macOS ──────────────────────────────────────────────────
+        string path = driveRoot.Replace('\\', '/');
+        if (!path.StartsWith('/'))
+            path = "/" + path;
+
+        // /Volumes/adata[/…] → /Volumes/adata
+        if (path.StartsWith("/Volumes/", StringComparison.Ordinal))
+        {
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+                return "/Volumes/" + parts[1];
+            return path.TrimEnd('/');
+        }
+
+        // /System/Volumes/Data[/…] → /System/Volumes/Data
+        if (path.StartsWith("/System/Volumes/", StringComparison.Ordinal))
+        {
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 3)
+                return "/" + parts[0] + "/" + parts[1] + "/" + parts[2];
+            return path.TrimEnd('/');
+        }
+
+        // Everything else under the system data volume maps to "/"
+        // (users typically select "/" or "/System/Volumes/Data")
+        if (path == "/" || path.Length == 0)
+            return "/";
+
+        // Keep other absolute mount points as-is (e.g. custom mounts)
+        // but collapse to first two segments if deep
+        return path.TrimEnd('/');
     }
 
-    private static bool SameRoot(string path, string root)
+    /// <summary>True if <paramref name="path"/> resides on the volume identified by <paramref name="volumeRoot"/>.</summary>
+    public static bool IsPathOnVolume(string path, string volumeRoot)
     {
-        string? a = Path.GetPathRoot(path);
-        string? b = Path.GetPathRoot(root);
-        if (a is null || b is null) return false;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(volumeRoot))
+            return false;
 
-        // On Unix all absolute paths share root "/" — treat volume mount points carefully
-        if (!OperatingSystem.IsWindows() && a == "/" && b == "/")
-        {
-            // Compare first path segments for /Volumes/X
-            string na = NormalizeVolumeKey(path);
-            string nb = NormalizeVolumeKey(root);
-            return string.Equals(na, nb, StringComparison.Ordinal);
-        }
-
-        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(
+            VolumeKey(path),
+            VolumeKey(volumeRoot),
+            StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string NormalizeVolumeKey(string path)
+    public static bool SameVolume(string pathA, string pathB)
+        => IsPathOnVolume(pathA, pathB);
+
+    /// <summary>
+    /// Stable key for the volume a path lives on.
+    /// /Volumes/adata/foo → /Volumes/adata
+    /// /System/Volumes/Data/Users/x → /System/Volumes/Data  (or / for APFS system)
+    /// /Users/x → /   (macOS firmlink to Data, but for test placement treat as system)
+    /// </summary>
+    public static string VolumeKey(string path)
     {
-        // /Users/foo → / (system volume)
-        // /Volumes/External/bar → /Volumes/External
+        if (string.IsNullOrWhiteSpace(path))
+            return "/";
+
         path = path.Replace('\\', '/');
+
+        // Resolve relative
+        try
+        {
+            if (!Path.IsPathRooted(path))
+                path = Path.GetFullPath(path).Replace('\\', '/');
+        }
+        catch { /* keep as-is */ }
+
+        if (OperatingSystem.IsWindows())
+        {
+            string? r = Path.GetPathRoot(path);
+            return string.IsNullOrEmpty(r) ? path : r.TrimEnd('\\') + "\\";
+        }
+
         if (path.StartsWith("/Volumes/", StringComparison.Ordinal))
         {
             var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length >= 2)
                 return "/Volumes/" + parts[1];
         }
+
+        if (path.StartsWith("/System/Volumes/Data", StringComparison.Ordinal))
+            return "/System/Volumes/Data";
+
+        // System root and anything else on the boot container
         return "/";
     }
 
@@ -116,6 +184,12 @@ internal static class TestPathHelper
         try
         {
             if (string.IsNullOrWhiteSpace(directory)) return false;
+            // Root "/" on macOS is often read-only (sealed) — fail fast
+            if (directory is "/" or "\\")
+            {
+                // Still try a subfolder probe is handled by callers via /SSDMark
+            }
+
             Directory.CreateDirectory(directory);
             string probe = Path.Combine(directory, $".ssdmark_write_{Guid.NewGuid():N}.tmp");
             File.WriteAllBytes(probe, [0x53]);

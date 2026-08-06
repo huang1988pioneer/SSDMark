@@ -40,6 +40,9 @@ dotnet publish SSDMark/SSDMark.csproj -c Release -r osx-arm64 --self-contained t
 ./publish/osx-arm64/SSDMark
 ```
 
+目標框架：`net10.0`（與本機已安裝的 .NET 執行階段一致）。
+
+
 ## 使用建議
 
 1. 左側選擇磁碟區

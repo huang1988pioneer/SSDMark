@@ -34,14 +34,16 @@ public sealed class QuickTestEngine
         _ct = cancellationToken;
         var results = new List<QuickTestResult>();
 
-        string path = TestPathHelper.GetTestFilePath(config.DriveRoot, "SSDMark_Quick_Test.tmp");
+        string volumeRoot = TestPathHelper.NormalizeRoot(config.DriveRoot);
+        config.DriveRoot = volumeRoot;
+        string path = TestPathHelper.GetTestFilePath(volumeRoot, "SSDMark_Quick_Test.tmp");
         long fileSize = Math.Min(512L * 1024 * 1024, config.TestSizeBytes);
         bool winDirect = config.DirectIo && NativeIO.SupportsWin32Unbuffered;
 
         int sector = 512;
         try
         {
-            sector = (int)NativeIO.GetBytesPerSector(config.DriveRoot);
+            sector = (int)NativeIO.GetBytesPerSector(volumeRoot);
             if (sector <= 0) sector = 512;
         }
         catch { sector = 512; }
@@ -51,13 +53,18 @@ public sealed class QuickTestEngine
 
         try
         {
-            var di = new DriveInfo(TestPathHelper.NormalizeRoot(config.DriveRoot));
+            if (!TestPathHelper.IsPathOnVolume(path, volumeRoot))
+                throw new IOException(
+                    $"測試檔不在選定磁碟上。\n選定：{volumeRoot}\n檔案：{path}");
+
+            var di = new DriveInfo(volumeRoot);
             if (!di.IsReady)
-                throw new IOException($"磁碟區 {config.DriveRoot} 尚未就緒。");
+                throw new IOException($"磁碟區 {volumeRoot} 尚未就緒。");
             if (di.AvailableFreeSpace < fileSize + 64L * 1024 * 1024)
                 throw new IOException(
                     $"磁碟空間不足，需約 {fileSize / (1024 * 1024) + 64} MB。");
 
+            Report($"Quick Test — 測試位置：{path}", 1, null);
             Report("Quick Test — 準備測試檔…", 2, null);
             await Task.Run(() => CreateFile(path, fileSize, 1024 * 1024, align, winDirect, config.DirectIo), _ct);
 

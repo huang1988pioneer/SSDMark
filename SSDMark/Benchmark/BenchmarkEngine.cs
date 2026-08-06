@@ -27,13 +27,21 @@ public sealed class BenchmarkEngine
         };
 
         var swTotal = Stopwatch.StartNew();
+        // Resolve path once and pin DriveRoot so we never fall back to system volume
+        string volumeRoot = TestPathHelper.NormalizeRoot(config.DriveRoot);
+        config.DriveRoot = volumeRoot;
         string path = config.TestFilePath;
         bool winDirect = config.DirectIo && NativeIO.SupportsWin32Unbuffered;
 
         try
         {
-            result.Drive = DriveInfoService.GetDetails(config.DriveRoot);
+            if (!TestPathHelper.IsPathOnVolume(path, volumeRoot))
+                throw new IOException(
+                    $"測試檔不在選定磁碟上。\n選定：{volumeRoot}\n檔案：{path}");
+
+            result.Drive = DriveInfoService.GetDetails(volumeRoot);
             EnsureFreeSpace(config);
+            Report($"測試位置：{path}", 1, null, null, null);
 
             int sector = (int)(result.Drive.BytesPerSector ?? 512);
             if (sector <= 0) sector = 512;
