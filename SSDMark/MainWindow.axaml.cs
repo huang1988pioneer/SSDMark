@@ -10,6 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SSDMark.Benchmark;
 using SSDMark.Controls;
+using IoPath = System.IO.Path;
 
 namespace SSDMark;
 
@@ -121,7 +122,7 @@ public partial class MainWindow : Window
     {
         if (OperatingSystem.IsWindows())
             return name.TrimEnd('\\');
-        if (name == "/" || name == Path.DirectorySeparatorChar.ToString())
+        if (name == "/" || name == IoPath.DirectorySeparatorChar.ToString())
             return "/";
         return name.TrimEnd('/');
     }
@@ -364,7 +365,7 @@ public partial class MainWindow : Window
     {
         if (OperatingSystem.IsWindows())
         {
-            string? sys = Path.GetPathRoot(Environment.SystemDirectory);
+            string? sys = IoPath.GetPathRoot(Environment.SystemDirectory);
             return string.Equals(sys, root, StringComparison.OrdinalIgnoreCase);
         }
         // macOS system volume is typically /
@@ -405,7 +406,7 @@ public partial class MainWindow : Window
             content = ToQuickReport(_quickResults!);
 
         await File.WriteAllTextAsync(path, content, Encoding.UTF8);
-        SetStatus("已匯出: " + Path.GetFileName(path), false);
+        SetStatus("已匯出: " + IoPath.GetFileName(path), false);
     }
 
     private void OnProgress(string stage, double percent, TransferSample? sample, double? accessMs, double? burst)
