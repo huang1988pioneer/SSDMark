@@ -98,10 +98,8 @@ public partial class MainWindow : Window
             {
                 Classes = { "drive" },
                 Tag = item,
-                ToolTip.SetTip(btn, display),
                 Content = BuildDriveContent(item, false)
             };
-            // fix ToolTip set after construction
             ToolTip.SetTip(btn, display);
             btn.Click += DriveItem_Click;
             _driveButtons[btn] = item;
