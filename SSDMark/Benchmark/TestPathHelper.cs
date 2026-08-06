@@ -4,7 +4,6 @@ namespace SSDMark.Benchmark;
 
 /// <summary>
 /// Resolves a writable test-file path on the selected volume.
-/// Writing to drive root (e.g. C:\) is denied for non-admin users on modern Windows.
 /// </summary>
 internal static class TestPathHelper
 {
@@ -12,12 +11,10 @@ internal static class TestPathHelper
     {
         string root = NormalizeRoot(driveRoot);
 
-        // 1) Prefer {drive}\SSDMark\ (works on C: without admin on typical setups)
         string appDir = Path.Combine(root, "SSDMark");
         if (TryEnsureWritable(appDir))
             return appDir;
 
-        // 2) %TEMP% when it lives on the same volume (common for system drive)
         string temp = Path.GetTempPath();
         if (SameRoot(temp, root))
         {
@@ -26,7 +23,6 @@ internal static class TestPathHelper
                 return tempDir;
         }
 
-        // 3) User profile on same volume
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (SameRoot(profile, root))
         {
@@ -35,16 +31,18 @@ internal static class TestPathHelper
                 return profileDir;
         }
 
-        // 4) LocalAppData on same volume
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (SameRoot(local, root))
+        if (!string.IsNullOrEmpty(local) && SameRoot(local, root))
         {
             string localDir = Path.Combine(local, "SSDMark");
             if (TryEnsureWritable(localDir))
                 return localDir;
         }
 
-        // 5) Last resort: drive root (may require elevation)
+        // On macOS, many volumes mount under /Volumes/… — try root of that volume
+        if (TryEnsureWritable(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+            return root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
         return root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
@@ -54,24 +52,70 @@ internal static class TestPathHelper
     public static string NormalizeRoot(string driveRoot)
     {
         if (string.IsNullOrWhiteSpace(driveRoot))
-            driveRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+        {
+            driveRoot = OperatingSystem.IsWindows()
+                ? (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\")
+                : "/";
+        }
 
         string root = Path.GetPathRoot(driveRoot.Trim()) ?? driveRoot;
-        if (!root.EndsWith('\\') && !root.EndsWith('/'))
-            root += "\\";
+        if (string.IsNullOrEmpty(root))
+            root = driveRoot;
+
+        // On Unix, Path.GetPathRoot("/") is "/" — keep as-is
+        if (OperatingSystem.IsWindows())
+        {
+            if (!root.EndsWith('\\') && !root.EndsWith('/'))
+                root += Path.DirectorySeparatorChar;
+        }
+        else if (root != "/" && !root.EndsWith(Path.DirectorySeparatorChar))
+        {
+            // /Volumes/Data → keep without forcing trailing slash for Path.Combine
+            // but DriveInfo.Name often ends with /
+            if (!root.EndsWith('/'))
+                root += "/";
+        }
+
         return root;
     }
 
     private static bool SameRoot(string path, string root)
     {
         string? a = Path.GetPathRoot(path);
-        return a != null && string.Equals(a, root, StringComparison.OrdinalIgnoreCase);
+        string? b = Path.GetPathRoot(root);
+        if (a is null || b is null) return false;
+
+        // On Unix all absolute paths share root "/" — treat volume mount points carefully
+        if (!OperatingSystem.IsWindows() && a == "/" && b == "/")
+        {
+            // Compare first path segments for /Volumes/X
+            string na = NormalizeVolumeKey(path);
+            string nb = NormalizeVolumeKey(root);
+            return string.Equals(na, nb, StringComparison.Ordinal);
+        }
+
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeVolumeKey(string path)
+    {
+        // /Users/foo → / (system volume)
+        // /Volumes/External/bar → /Volumes/External
+        path = path.Replace('\\', '/');
+        if (path.StartsWith("/Volumes/", StringComparison.Ordinal))
+        {
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+                return "/Volumes/" + parts[1];
+        }
+        return "/";
     }
 
     private static bool TryEnsureWritable(string directory)
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(directory)) return false;
             Directory.CreateDirectory(directory);
             string probe = Path.Combine(directory, $".ssdmark_write_{Guid.NewGuid():N}.tmp");
             File.WriteAllBytes(probe, [0x53]);

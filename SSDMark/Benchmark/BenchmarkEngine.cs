@@ -11,9 +11,6 @@ namespace SSDMark.Benchmark;
 /// </summary>
 public sealed class BenchmarkEngine
 {
-    /// <summary>
-    /// stage, percent, latest sample (or null), accessTimeMs so far, burst so far
-    /// </summary>
     public event Action<string, double, TransferSample?, double?, double?>? ProgressChanged;
 
     private CancellationToken _ct;
@@ -31,6 +28,7 @@ public sealed class BenchmarkEngine
 
         var swTotal = Stopwatch.StartNew();
         string path = config.TestFilePath;
+        bool winDirect = config.DirectIo && NativeIO.SupportsWin32Unbuffered;
 
         try
         {
@@ -49,7 +47,6 @@ public sealed class BenchmarkEngine
                 testSize = NativeIO.AlignUp(testSize, align);
 
             int samples = Math.Clamp(config.SampleCount, 20, 2000);
-            // Each zone should be large enough for a stable speed sample
             long zoneBytes = Math.Max(block * 8L, testSize / samples);
             zoneBytes = NativeIO.AlignUp(zoneBytes, block);
             if (zoneBytes * samples > testSize)
@@ -63,13 +60,13 @@ public sealed class BenchmarkEngine
             }
 
             Report("準備測試檔…", 2, null, null, null);
-            await Task.Run(() => CreateTestFile(path, testSize, block, align, config.DirectIo), _ct)
+            await Task.Run(() => CreateTestFile(path, testSize, block, align, winDirect, config.DirectIo), _ct)
                 .ConfigureAwait(false);
 
-            // --- Sequential READ curve (HD Tune classic) ---
             Report("Transfer Rate (Read)…", 5, null, null, null);
             var readSamples = await Task.Run(
-                () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: false, config.DirectIo, align,
+                () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: false,
+                    winDirect, config.DirectIo, align,
                     (i, n, sample) =>
                     {
                         double p = 5 + 55.0 * (i + 1) / n;
@@ -95,17 +92,16 @@ public sealed class BenchmarkEngine
                 result.MinReadMBps = readSamples.Min(s => s.MBps);
                 result.MaxReadMBps = readSamples.Max(s => s.MBps);
                 result.AvgReadMBps = readSamples.Average(s => s.MBps);
-                // Burst: peak of first ~5% of samples (outer / start of file)
                 int burstN = Math.Max(1, readSamples.Count / 20);
                 result.BurstMBps = readSamples.Take(burstN).Max(s => s.MBps);
             }
 
-            // --- Optional WRITE curve ---
             if (config.MeasureWrite)
             {
                 Report("Transfer Rate (Write)…", 60, null, null, result.BurstMBps);
                 var writeSamples = await Task.Run(
-                    () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: true, config.DirectIo, align,
+                    () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: true,
+                        winDirect, config.DirectIo, align,
                         (i, n, sample) =>
                         {
                             double p = 60 + 20.0 * (i + 1) / n;
@@ -129,10 +125,9 @@ public sealed class BenchmarkEngine
                 }
             }
 
-            // --- Access time ---
             Report("Access Time…", 88, null, null, result.BurstMBps);
             result.AccessTimeMs = await Task.Run(
-                () => MeasureAccessTime(path, testSize, block, align, config.AccessTimeSamples, config.DirectIo), _ct)
+                () => MeasureAccessTime(path, testSize, block, align, config.AccessTimeSamples, winDirect, config.DirectIo), _ct)
                 .ConfigureAwait(false);
 
             Report("完成", 100, null, result.AccessTimeMs, result.BurstMBps);
@@ -165,23 +160,14 @@ public sealed class BenchmarkEngine
     }
 
     private List<ZoneSpeed> MeasureTransferCurve(
-        string path,
-        long testSize,
-        int blockSize,
-        long zoneBytes,
-        int sampleCount,
-        bool write,
-        bool directIo,
-        int align,
-        Action<int, int, ZoneSpeed> onSample)
+        string path, long testSize, int blockSize, long zoneBytes, int sampleCount,
+        bool write, bool winDirect, bool directIo, int align, Action<int, int, ZoneSpeed> onSample)
     {
         var list = new List<ZoneSpeed>(sampleCount);
-
-        if (directIo)
+        if (winDirect)
             MeasureCurveDirect(path, testSize, blockSize, zoneBytes, sampleCount, write, align, list, onSample);
         else
-            MeasureCurveBuffered(path, testSize, blockSize, zoneBytes, sampleCount, write, list, onSample);
-
+            MeasureCurveBuffered(path, testSize, blockSize, zoneBytes, sampleCount, write, directIo, list, onSample);
         return list;
     }
 
@@ -190,7 +176,7 @@ public sealed class BenchmarkEngine
         bool write, int align, List<ZoneSpeed> list, Action<int, int, ZoneSpeed> onSample)
     {
         uint access = write ? NativeIO.GenericReadWrite : NativeIO.GenericRead;
-        using var handle = Open(path, access, NativeIO.FileFlagSequentialScan);
+        using var handle = OpenWin(path, access, NativeIO.FileFlagSequentialScan);
         using var buf = new AlignedBuffer(blockSize, align);
         if (write) buf.FillRandom(new Random(11));
 
@@ -207,7 +193,6 @@ public sealed class BenchmarkEngine
                 else break;
             }
 
-            // Warm one block
             NativeIO.Seek(handle, start);
             if (write)
                 NativeIO.WriteFile(handle, buf.Pointer, (uint)blockSize, out _, IntPtr.Zero);
@@ -246,12 +231,12 @@ public sealed class BenchmarkEngine
 
     private void MeasureCurveBuffered(
         string path, long testSize, int blockSize, long zoneBytes, int sampleCount,
-        bool write, List<ZoneSpeed> list, Action<int, int, ZoneSpeed> onSample)
+        bool write, bool disableCache, List<ZoneSpeed> list, Action<int, int, ZoneSpeed> onSample)
     {
-        var options = FileOptions.SequentialScan | (write ? FileOptions.WriteThrough : FileOptions.None);
-        using var fs = new FileStream(path, FileMode.Open,
+        using var fs = NativeIO.OpenBuffered(
+            path, FileMode.Open,
             write ? FileAccess.ReadWrite : FileAccess.Read,
-            FileShare.Read, blockSize, options);
+            FileShare.Read, blockSize, sequential: true, writeThrough: write, disableCache: disableCache);
         byte[] buf = new byte[blockSize];
         if (write) Random.Shared.NextBytes(buf);
 
@@ -294,16 +279,17 @@ public sealed class BenchmarkEngine
         }
     }
 
-    private double MeasureAccessTime(string path, long testSize, int blockSize, int align, int samples, bool directIo)
+    private double MeasureAccessTime(string path, long testSize, int blockSize, int align, int samples,
+        bool winDirect, bool disableCache)
     {
         samples = Math.Clamp(samples, 20, 2000);
         long blocks = Math.Max(1, (testSize - blockSize) / blockSize);
         var rng = new Random(99);
         double totalMs = 0;
 
-        if (directIo)
+        if (winDirect)
         {
-            using var handle = Open(path, NativeIO.GenericRead, NativeIO.FileFlagRandomAccess);
+            using var handle = OpenWin(path, NativeIO.GenericRead, NativeIO.FileFlagRandomAccess);
             using var buf = new AlignedBuffer(blockSize, align);
             for (int i = 0; i < samples; i++)
             {
@@ -318,8 +304,9 @@ public sealed class BenchmarkEngine
         }
         else
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                blockSize, FileOptions.RandomAccess);
+            using var fs = NativeIO.OpenBuffered(
+                path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                blockSize, sequential: false, writeThrough: false, disableCache: disableCache);
             byte[] buf = new byte[blockSize];
             for (int i = 0; i < samples; i++)
             {
@@ -336,7 +323,7 @@ public sealed class BenchmarkEngine
         return totalMs / samples;
     }
 
-    private static SafeFileHandle Open(string path, uint access, uint extra)
+    private static SafeFileHandle OpenWin(string path, uint access, uint extra)
     {
         var h = NativeIO.CreateFile(
             path, access,
@@ -349,12 +336,13 @@ public sealed class BenchmarkEngine
         return h;
     }
 
-    private void CreateTestFile(string path, long testSize, int blockSize, int align, bool directIo)
+    private void CreateTestFile(string path, long testSize, int blockSize, int align, bool winDirect, bool disableCache)
     {
         _ct.ThrowIfCancellationRequested();
         TryDelete(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
 
-        if (directIo)
+        if (winDirect)
         {
             using var handle = NativeIO.OpenUnbuffered(
                 path, NativeIO.GenericReadWrite, NativeIO.CreateAlways, NativeIO.FileFlagSequentialScan);
@@ -370,9 +358,6 @@ public sealed class BenchmarkEngine
             {
                 _ct.ThrowIfCancellationRequested();
                 int n = (int)Math.Min(blockSize, remaining);
-                if (n < blockSize) n = (int)(remaining / Math.Max(1, align / 512) * align); // keep aligned
-                n = (int)Math.Min(blockSize, remaining);
-                // ensure sector multiple
                 int sector = align >= 4096 ? 4096 : align;
                 if (n % sector != 0) n = n / sector * sector;
                 if (n == 0) break;
@@ -384,8 +369,9 @@ public sealed class BenchmarkEngine
         }
         else
         {
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
-                blockSize, FileOptions.SequentialScan | FileOptions.WriteThrough);
+            using var fs = NativeIO.OpenBuffered(
+                path, FileMode.Create, FileAccess.Write, FileShare.None,
+                blockSize, sequential: true, writeThrough: true, disableCache: disableCache);
             fs.SetLength(testSize);
             byte[] buf = new byte[blockSize];
             Random.Shared.NextBytes(buf);

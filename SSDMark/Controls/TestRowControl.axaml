@@ -1,0 +1,59 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="SSDMark.Controls.TestRowControl"
+             MinHeight="76">
+  <Border x:Name="RootBorder" BorderBrush="#1A2538" BorderThickness="0,0,0,1" Padding="14,12"
+          Background="Transparent">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="160"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="16"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+
+      <StackPanel Grid.Column="0" VerticalAlignment="Center">
+        <TextBlock x:Name="NameText" Text="SEQ1M Q8T1"
+                   FontSize="14" FontWeight="SemiBold"
+                   FontFamily="{StaticResource MonoFont}"
+                   Foreground="#E8EEF7"/>
+        <TextBlock x:Name="HintText" Text="Sequential · Q8 · T1"
+                   FontSize="11" Foreground="#5A6A82" Margin="0,3,0,0"/>
+      </StackPanel>
+
+      <Grid Grid.Column="1" VerticalAlignment="Center">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0" Margin="0,0,0,5">
+          <TextBlock Text="Read" FontSize="11" Foreground="#3B82F6" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ReadValue" Text="—" FontSize="18" FontWeight="Bold"
+                     FontFamily="{StaticResource MonoFont}"
+                     Foreground="#3B82F6" HorizontalAlignment="Right"/>
+        </Grid>
+        <Border x:Name="ReadTrack" Grid.Row="1" Height="10" Background="#0A1628" CornerRadius="5">
+          <Border x:Name="ReadBar" HorizontalAlignment="Left" Width="0"
+                  Background="#3B82F6" CornerRadius="5"/>
+        </Border>
+      </Grid>
+
+      <Grid Grid.Column="3" VerticalAlignment="Center">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0" Margin="0,0,0,5">
+          <TextBlock Text="Write" FontSize="11" Foreground="#22C55E" VerticalAlignment="Center"/>
+          <TextBlock x:Name="WriteValue" Text="—" FontSize="18" FontWeight="Bold"
+                     FontFamily="{StaticResource MonoFont}"
+                     Foreground="#22C55E" HorizontalAlignment="Right"/>
+        </Grid>
+        <Border x:Name="WriteTrack" Grid.Row="1" Height="10" Background="#0A1628" CornerRadius="5">
+          <Border x:Name="WriteBar" HorizontalAlignment="Left" Width="0"
+                  Background="#22C55E" CornerRadius="5"/>
+        </Border>
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

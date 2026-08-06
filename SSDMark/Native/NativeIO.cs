@@ -5,10 +5,14 @@ using Microsoft.Win32.SafeHandles;
 namespace SSDMark.Native;
 
 /// <summary>
-/// Unbuffered / write-through file I/O via Win32 for cache-bypassing SSD tests.
+/// Cross-platform file I/O helpers for cache-bypassing SSD tests.
+/// Windows: Win32 FILE_FLAG_NO_BUFFERING | WRITE_THROUGH.
+/// macOS: fcntl F_NOCACHE. Linux: best-effort buffered + WriteThrough.
 /// </summary>
 internal static class NativeIO
 {
+    public static bool SupportsWin32Unbuffered => OperatingSystem.IsWindows();
+
     public const uint GenericRead = 0x80000000;
     public const uint GenericWrite = 0x40000000;
     public const uint GenericReadWrite = GenericRead | GenericWrite;
@@ -19,107 +23,112 @@ internal static class NativeIO
 
     public const uint CreateAlways = 2;
     public const uint OpenExisting = 3;
-    public const uint OpenAlways = 4;
 
     public const uint FileAttributeNormal = 0x00000080;
     public const uint FileFlagNoBuffering = 0x20000000;
     public const uint FileFlagWriteThrough = 0x80000000;
     public const uint FileFlagRandomAccess = 0x10000000;
     public const uint FileFlagSequentialScan = 0x08000000;
-    public const uint FileFlagDeleteOnClose = 0x04000000;
 
     public const uint UnbufferedFlags = FileFlagNoBuffering | FileFlagWriteThrough;
+    public const uint FileBegin = 0;
+
+    // ── Windows P/Invoke ────────────────────────────────────────────────────
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    public static extern SafeFileHandle CreateFile(
-        string lpFileName,
-        uint dwDesiredAccess,
-        uint dwShareMode,
-        IntPtr lpSecurityAttributes,
-        uint dwCreationDisposition,
-        uint dwFlagsAndAttributes,
-        IntPtr hTemplateFile);
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool ReadFile(
-        SafeFileHandle hFile,
-        IntPtr lpBuffer,
-        uint nNumberOfBytesToRead,
-        out uint lpNumberOfBytesRead,
-        IntPtr lpOverlapped);
+    private static extern bool ReadFileWin(
+        SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToRead,
+        out uint lpNumberOfBytesRead, IntPtr lpOverlapped);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool WriteFile(
-        SafeFileHandle hFile,
-        IntPtr lpBuffer,
-        uint nNumberOfBytesToWrite,
-        out uint lpNumberOfBytesWritten,
-        IntPtr lpOverlapped);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern uint SetFilePointer(
-        SafeFileHandle hFile,
-        int lDistanceToMove,
-        ref int lpDistanceToMoveHigh,
-        uint dwMoveMethod);
+    private static extern bool WriteFileWin(
+        SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToWrite,
+        out uint lpNumberOfBytesWritten, IntPtr lpOverlapped);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool SetFilePointerEx(
-        SafeFileHandle hFile,
-        long liDistanceToMove,
-        out long lpNewFilePointer,
-        uint dwMoveMethod);
+    private static extern bool SetFilePointerEx(
+        SafeFileHandle hFile, long liDistanceToMove, out long lpNewFilePointer, uint dwMoveMethod);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool SetEndOfFile(SafeFileHandle hFile);
+    private static extern bool SetEndOfFileWin(SafeFileHandle hFile);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool FlushFileBuffers(SafeFileHandle hFile);
+    private static extern bool FlushFileBuffersWin(SafeFileHandle hFile);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool GetDiskFreeSpace(
-        string lpRootPathName,
-        out uint lpSectorsPerCluster,
-        out uint lpBytesPerSector,
-        out uint lpNumberOfFreeClusters,
-        out uint lpTotalNumberOfClusters);
+    private static extern bool GetDiskFreeSpaceW(
+        string lpRootPathName, out uint lpSectorsPerCluster, out uint lpBytesPerSector,
+        out uint lpNumberOfFreeClusters, out uint lpTotalNumberOfClusters);
 
-    public const uint FileBegin = 0;
-    public const uint FileCurrent = 1;
-    public const uint FileEnd = 2;
+    // ── Unix ────────────────────────────────────────────────────────────────
 
-    public static SafeFileHandle OpenUnbuffered(
-        string path,
-        uint access,
-        uint disposition,
-        uint extraFlags = 0)
+    private const int F_NOCACHE = 48; // macOS
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int fcntl(int fd, int cmd, int arg);
+
+    // ── Public API (Windows-compatible surface used by engines) ─────────────
+
+    public static SafeFileHandle CreateFile(
+        string path, uint access, uint share, IntPtr sec,
+        uint disposition, uint flags, IntPtr template)
     {
-        var handle = CreateFile(
-            path,
-            access,
-            FileShareNone,
-            IntPtr.Zero,
-            disposition,
-            FileAttributeNormal | UnbufferedFlags | extraFlags,
-            IntPtr.Zero);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Win32 CreateFile is Windows-only.");
+        return CreateFileW(path, access, share, sec, disposition, flags, template);
+    }
+
+    public static bool ReadFile(SafeFileHandle h, IntPtr buf, uint n, out uint read, IntPtr ov)
+    {
+        if (!OperatingSystem.IsWindows()) { read = 0; return false; }
+        return ReadFileWin(h, buf, n, out read, ov);
+    }
+
+    public static bool WriteFile(SafeFileHandle h, IntPtr buf, uint n, out uint written, IntPtr ov)
+    {
+        if (!OperatingSystem.IsWindows()) { written = 0; return false; }
+        return WriteFileWin(h, buf, n, out written, ov);
+    }
+
+    public static bool SetEndOfFile(SafeFileHandle h)
+        => OperatingSystem.IsWindows() && SetEndOfFileWin(h);
+
+    public static bool FlushFileBuffers(SafeFileHandle h)
+        => OperatingSystem.IsWindows() && FlushFileBuffersWin(h);
+
+    public static SafeFileHandle OpenUnbuffered(string path, uint access, uint disposition, uint extraFlags = 0)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Unbuffered CreateFile is Windows-only.");
+
+        var handle = CreateFileW(
+            path, access, FileShareNone, IntPtr.Zero, disposition,
+            FileAttributeNormal | UnbufferedFlags | extraFlags, IntPtr.Zero);
 
         if (handle.IsInvalid)
         {
             int err = Marshal.GetLastWin32Error();
             throw new IOException($"CreateFile failed for '{path}' (Win32 {err}).", err);
         }
-
         return handle;
     }
 
     public static void Seek(SafeFileHandle handle, long offset)
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException();
         if (!SetFilePointerEx(handle, offset, out _, FileBegin))
         {
             int err = Marshal.GetLastWin32Error();
@@ -129,12 +138,50 @@ internal static class NativeIO
 
     public static uint GetBytesPerSector(string rootPath)
     {
-        if (!GetDiskFreeSpace(rootPath, out _, out uint bps, out _, out _))
-            return 4096;
-        return bps == 0 ? 4096 : bps;
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                if (GetDiskFreeSpaceW(rootPath, out _, out uint bps, out _, out _) && bps > 0)
+                    return bps;
+            }
+            catch { /* ignore */ }
+        }
+        return 4096; // APFS / modern default
     }
 
-    /// <summary>Round size up to multiple of alignment.</summary>
+    /// <summary>
+    /// Best-effort cache bypass for a FileStream on Unix (macOS F_NOCACHE).
+    /// </summary>
+    public static void TryDisableOsCache(FileStream fs)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            int fd = fs.SafeFileHandle.DangerousGetHandle().ToInt32();
+            if (fd < 0) return;
+            if (OperatingSystem.IsMacOS())
+                _ = fcntl(fd, F_NOCACHE, 1);
+        }
+        catch
+        {
+            // best-effort
+        }
+    }
+
+    public static FileStream OpenBuffered(
+        string path, FileMode mode, FileAccess access, FileShare share,
+        int bufferSize, bool sequential, bool writeThrough, bool disableCache)
+    {
+        var opts = sequential ? FileOptions.SequentialScan : FileOptions.RandomAccess;
+        if (writeThrough) opts |= FileOptions.WriteThrough;
+
+        var fs = new FileStream(path, mode, access, share, bufferSize, opts);
+        if (disableCache)
+            TryDisableOsCache(fs);
+        return fs;
+    }
+
     public static long AlignUp(long value, int alignment)
         => (value + alignment - 1) / alignment * alignment;
 
