@@ -116,7 +116,7 @@ public partial class SpeedGaugeControl : UserControl
         }
     }
 
-    private static Path MakeArc(double cx, double cy, double r, double startDeg, double endDeg,
+    private static Avalonia.Controls.Shapes.Path MakeArc(double cx, double cy, double r, double startDeg, double endDeg,
         double thickness, IBrush stroke)
     {
         var start = Polar(cx, cy, r, startDeg);
@@ -137,7 +137,7 @@ public partial class SpeedGaugeControl : UserControl
         var geo = new PathGeometry();
         geo.Figures!.Add(fig);
 
-        return new Path
+        return new Avalonia.Controls.Shapes.Path
         {
             Data = geo,
             Stroke = stroke,
