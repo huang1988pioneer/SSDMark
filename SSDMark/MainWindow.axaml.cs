@@ -32,8 +32,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<Button, DriveItem> _driveButtons = new();
     private string _currentPage = "Overview";
 
-    private static readonly IBrush DriveSelectedBg = new SolidColorBrush(Color.FromRgb(0x1E, 0x3A, 0x5F));
-    private static readonly IBrush DriveNormalFg = new SolidColorBrush(Color.FromRgb(0x8B, 0x9B, 0xB4));
+    private static readonly IBrush DriveSelectedBg = new SolidColorBrush(Color.FromRgb(0x19, 0x3A, 0x37));
+    private static readonly IBrush DriveNormalFg = new SolidColorBrush(Color.FromRgb(0xB2, 0xBB, 0xC6));
     private static readonly IBrush DriveSelectedFg = new SolidColorBrush(Color.FromRgb(0xE8, 0xEE, 0xF7));
 
     public MainWindow()
@@ -221,7 +221,7 @@ public partial class MainWindow : Window
                     Text = "▣",
                     FontSize = 12,
                     Foreground = selected
-                        ? new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6))
+                        ? new SolidColorBrush(Color.FromRgb(0x58, 0xE1, 0xCA))
                         : DriveNormalFg,
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
@@ -293,9 +293,8 @@ public partial class MainWindow : Window
             double freePct = (double)d.FreeSpace / d.TotalSize;
             InfoCapacity.Text =
                 $"{FormatBytes(d.FreeSpace)} 可用 / {FormatBytes(d.TotalSize)}  （{freePct * 100:F0}%）";
-            double trackW = CapacityTrack.Bounds.Width > 1 ? CapacityTrack.Bounds.Width : 200;
-            CapacityBar.Width = Math.Max(4, freePct * trackW);
-            CapacityBar.Background = freePct < 0.1
+            CapacityBar.Value = freePct;
+            CapacityBar.Foreground = freePct < 0.1
                 ? (IBrush)this.FindResource("DangerColor")!
                 : freePct < 0.25
                     ? (IBrush)this.FindResource("WarnColor")!
@@ -304,7 +303,7 @@ public partial class MainWindow : Window
         else
         {
             InfoCapacity.Text = "—";
-            CapacityBar.Width = 0;
+            CapacityBar.Value = 0;
         }
     }
 
@@ -314,7 +313,7 @@ public partial class MainWindow : Window
         HeaderSub.Text = "無可用磁碟區";
         InfoModel.Text = InfoInterface.Text = InfoSerial.Text = InfoFs.Text = InfoMedia.Text = "—";
         InfoCapacity.Text = "—";
-        CapacityBar.Width = 0;
+        CapacityBar.Value = 0;
     }
 
     private void RefreshButton_Click(object? sender, RoutedEventArgs e) => RefreshDrives();
@@ -341,7 +340,7 @@ public partial class MainWindow : Window
         HeaderTitle.Text = page switch
         {
             "Benchmark" => "傳輸曲線測試",
-            "Quick" => "Quick Test",
+            "Quick" => "快速測試",
             "Settings" => "測試設定",
             _ => "效能總覽"
         };
@@ -614,7 +613,7 @@ public partial class MainWindow : Window
         WriteAvgBadge.Text = "平均：— MB/s";
         ReadGauge.Clear();
         WriteGauge.Clear();
-        GaugeHint.Text = "執行 Quick Test 或傳輸曲線測試後顯示峰值";
+        GaugeHint.Text = "快速測試可查看峰值，傳輸曲線測試可查看速度變化。";
     }
 
     private void DrawAllCharts()
@@ -779,7 +778,7 @@ public partial class MainWindow : Window
 
         SetRunning(true);
         _quickCts = new CancellationTokenSource();
-        SetStatus("Quick Test 開始…", true);
+        SetStatus("快速測試 開始…", true);
         ProgressBar.Value = 0;
 
         try
@@ -807,7 +806,7 @@ public partial class MainWindow : Window
                 UpdateGauges(peak.ReadMBps, peak.WriteMBps);
 
             ExportButton.IsEnabled = true;
-            SetStatus("Quick Test 完成", false);
+            SetStatus("快速測試 完成", false);
             ShowPage("Overview");
         }
         catch (OperationCanceledException)
@@ -817,7 +816,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SetStatus("失敗", false);
-            await Dialogs.ShowErrorAsync(this, "SSDMark — Quick Test 錯誤", ex.Message);
+            await Dialogs.ShowErrorAsync(this, "SSDMark — 快速測試 錯誤", ex.Message);
         }
         finally
         {
@@ -895,7 +894,7 @@ public partial class MainWindow : Window
         SidebarHint.Text = active ? "請稍候" : "選擇磁碟區開始測試";
         StatusDot.Fill = active
             ? new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B))
-            : new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+            : new SolidColorBrush(Color.FromRgb(0xFF, 0xB6, 0x6C));
     }
 
     private static int TagInt(ComboBox box, int fallback)

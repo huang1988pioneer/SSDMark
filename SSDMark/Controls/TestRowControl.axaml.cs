@@ -10,7 +10,7 @@ public partial class TestRowControl : UserControl
     private double _scaleMax = 1;
     private DisplayUnit _unit = DisplayUnit.MBps;
 
-    private static readonly IBrush AltBg = new SolidColorBrush(Color.FromRgb(0x10, 0x18, 0x28));
+    private static readonly IBrush AltBg = new SolidColorBrush(Color.FromRgb(0x19, 0x1D, 0x22));
     private static readonly IBrush ClearBg = Brushes.Transparent;
 
     public enum DisplayUnit { MBps, GBps, IOPS, Us }

@@ -11,27 +11,27 @@
 
     <TextBlock x:Name="TitleText" Grid.Row="0"
                Text="最大讀取速度"
-               FontSize="12" Foreground="#8B9BB4"
+               FontSize="15" FontWeight="SemiBold" Foreground="#B2BBC6"
                HorizontalAlignment="Center" Margin="0,0,0,4"/>
 
     <Grid Grid.Row="1" x:Name="GaugeHost" MinHeight="100">
       <Canvas x:Name="GaugeCanvas" ClipToBounds="False"/>
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,18,0,0">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,46,0,0">
         <TextBlock x:Name="ValueText" Text="—"
-                   FontSize="28" FontWeight="Bold"
+                   FontSize="34" FontWeight="Bold"
                    FontFamily="{StaticResource MonoFont}"
                    Foreground="#E8EEF7"
                    HorizontalAlignment="Center"/>
         <TextBlock x:Name="UnitText" Text="MB/s"
-                   FontSize="11" Foreground="#8B9BB4"
+                   FontSize="11" Foreground="#B2BBC6"
                    HorizontalAlignment="Center" Margin="0,2,0,0"/>
       </StackPanel>
     </Grid>
 
     <Grid Grid.Row="2" Margin="16,0,16,0">
-      <TextBlock x:Name="MinLabel" Text="0" FontSize="10" Foreground="#5A6A82"
+      <TextBlock x:Name="MinLabel" Text="0" FontSize="10" Foreground="#959FAE"
                  HorizontalAlignment="Left"/>
-      <TextBlock x:Name="MaxLabel" Text="8000" FontSize="10" Foreground="#5A6A82"
+      <TextBlock x:Name="MaxLabel" Text="8000" FontSize="10" Foreground="#959FAE"
                  HorizontalAlignment="Right"/>
     </Grid>
   </Grid>

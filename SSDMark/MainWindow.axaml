@@ -21,37 +21,51 @@
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="18,18,18,14">
           <StackPanel Orientation="Horizontal">
-            <Border Width="28" Height="28" CornerRadius="8"
+            <Border Width="36" Height="36" CornerRadius="8"
                     Background="{StaticResource Accent}" Margin="0,0,10,0">
-              <TextBlock Text="S" FontWeight="Bold" FontSize="15" Foreground="White"
-                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Path Data="M0 20L7 4H12L5 20Z M8 20L15 4H20L13 20Z M16 20L23 4H28L21 20Z"
+                    Fill="#101518" Width="28" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="SSDMark" FontSize="15" FontWeight="Bold"/>
-              <TextBlock Text="v1.2.0 · Avalonia" FontSize="10" Foreground="{StaticResource MutedDim}"/>
+              <TextBlock Text="SSDMark" FontSize="19" FontWeight="Bold"/>
+              <TextBlock Text="DISK BENCHMARK   /   1.2" FontSize="10" Foreground="{StaticResource MutedDim}"/>
             </StackPanel>
           </StackPanel>
         </Border>
 
-        <Border DockPanel.Dock="Top" Padding="14,6,14,10">
-          <StackPanel>
-            <TextBlock Text="磁碟區選擇" Classes="section" Margin="4,0,0,8"/>
-            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled">
-              <StackPanel x:Name="DriveListPanel"/>
-            </ScrollViewer>
-          </StackPanel>
-        </Border>
-
         <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
-          <Button x:Name="NavOverview" Content="  效能總覽" Classes="nav active"
-                  Click="Nav_Click" Tag="Overview"/>
-          <Button x:Name="NavBenchmark" Content="  傳輸曲線" Classes="nav"
-                  Click="Nav_Click" Tag="Benchmark"/>
-          <Button x:Name="NavQuick" Content="  Quick Test" Classes="nav"
-                  Click="Nav_Click" Tag="Quick"/>
-          <Button x:Name="NavSettings" Content="  測試設定" Classes="nav"
-                  Click="Nav_Click" Tag="Settings"/>
+          <Button x:Name="NavOverview" Classes="nav active"
+                  Click="Nav_Click" Tag="Overview">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Data="M1 1H8V8H1Z M12 1H19V8H12Z M1 12H8V19H1Z M12 12H19V19H12Z" Width="20" Height="20" StrokeThickness="1.6"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+              <AccessText Text="效能總覽" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="NavBenchmark" Classes="nav"
+                  Click="Nav_Click" Tag="Benchmark">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Data="M1 2V19H19 M4 13L9 7L13 11L19 3" Width="20" Height="20" StrokeThickness="1.6"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+              <AccessText Text="傳輸曲線" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="NavQuick" Classes="nav"
+                  Click="Nav_Click" Tag="Quick">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Data="M12 1L3 12H9L8 19L17 8H11Z" Width="20" Height="20" StrokeThickness="1.6"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+              <AccessText Text="快速測試" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="NavSettings" Classes="nav"
+                  Click="Nav_Click" Tag="Settings">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Data="M1 5H6M10 5H19M1 15H12M16 15H19 M6 3H10V7H6Z M12 13H16V17H12Z" Width="20" Height="20" StrokeThickness="1.6"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+              <AccessText Text="測試設定" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
         </StackPanel>
 
         <Border DockPanel.Dock="Bottom" Padding="18,14" BorderBrush="{StaticResource BorderSubtle}"
@@ -68,7 +82,17 @@
           </StackPanel>
         </Border>
 
-        <Border/>
+        <Border Padding="14,24,14,10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="磁碟區" Classes="section" Margin="4,0,0,8"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="DriveListPanel"/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+
+
       </DockPanel>
     </Border>
 
@@ -84,9 +108,9 @@
               BorderThickness="0,0,0,1">
         <Grid>
           <StackPanel>
-            <TextBlock x:Name="HeaderTitle" Text="效能總覽" FontSize="18" FontWeight="SemiBold"/>
-            <TextBlock x:Name="HeaderSub" Text="選擇左側磁碟區"
-                       FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            <TextBlock x:Name="HeaderTitle" Text="效能總覽" FontSize="23" FontWeight="SemiBold"/>
+            <TextBlock x:Name="HeaderSub" TextTrimming="CharacterEllipsis" Margin="0,4,230,0" Text="選擇左側磁碟區"
+                       FontSize="12" Foreground="{StaticResource Muted}"/>
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
             <Button x:Name="RefreshButton" Content="重新整理" Classes="ghost"
@@ -101,180 +125,67 @@
         <!-- Overview -->
         <ScrollViewer x:Name="PageOverview" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" IsVisible="True">
-          <Grid>
-            <Grid.RowDefinitions>
-              <RowDefinition Height="Auto"/>
-              <RowDefinition Height="12"/>
-              <RowDefinition Height="Auto"/>
-              <RowDefinition Height="12"/>
-              <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <Grid Grid.Row="0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.15*"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-
+          <StackPanel Spacing="14">
+            <Border Classes="card" Padding="20,16">
+              <Grid ColumnDefinitions="1.15*,1*,1*,1.5*">
+                <StackPanel VerticalAlignment="Center" Spacing="5" Margin="0,0,14,0">
+                  <TextBlock x:Name="DriveLetterBig" Text="—" FontSize="18" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="InfoModel" Text="—" Classes="metric-label" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Grid Grid.Column="1" ColumnDefinitions="40,*" RowDefinitions="Auto,Auto" RowSpacing="8" VerticalAlignment="Center" Margin="0,0,12,0">
+                  <TextBlock Grid.Row="0" Text="介面" Classes="metric-label"/>
+                  <TextBlock Grid.Row="0" Grid.Column="1" x:Name="InfoInterface" FontSize="12" Text="—"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                  <TextBlock Grid.Row="1" Text="媒體" Classes="metric-label"/>
+                  <TextBlock Grid.Row="1" Grid.Column="1" x:Name="InfoMedia" FontSize="12" Text="—"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                </Grid>
+                <Grid Grid.Column="2" ColumnDefinitions="40,*" RowDefinitions="Auto,Auto" RowSpacing="8" VerticalAlignment="Center" Margin="0,0,12,0">
+                  <TextBlock Grid.Row="0" Text="格式" Classes="metric-label"/>
+                  <TextBlock Grid.Row="0" Grid.Column="1" x:Name="InfoFs" FontSize="12" Text="—"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                  <TextBlock Grid.Row="1" Text="序號" Classes="metric-label"/>
+                  <TextBlock Grid.Row="1" Grid.Column="1" x:Name="InfoSerial" FontSize="12" Text="—"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                </Grid>
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="9">
+                  <TextBlock x:Name="InfoCapacity" FontSize="12" Text="—" TextWrapping="Wrap"/>
+                  <ProgressBar x:Name="CapacityBar" Maximum="1" Height="6" Background="{StaticResource GridLine}"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <Grid ColumnDefinitions="*,14,*">
               <Border Grid.Column="0" Classes="card">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="20"/>
-                    <ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-
-                  <Border Grid.Column="0" Width="88" Height="88" CornerRadius="12"
-                          Background="{StaticResource PanelRaised}"
-                          BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="1"
-                          VerticalAlignment="Top">
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                      <TextBlock Text="SSD" FontSize="20" FontWeight="Bold"
-                                 Foreground="{StaticResource Accent}" HorizontalAlignment="Center"/>
-                      <TextBlock x:Name="DriveLetterBig" Text="—"
-                                 FontSize="14" Foreground="{StaticResource Muted}"
-                                 HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                    </StackPanel>
-                  </Border>
-
-                  <Grid Grid.Column="2">
-                    <Grid.RowDefinitions>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="*"/>
-                      <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="72"/>
-                      <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="SSD 資訊" Classes="section"/>
-
-                    <TextBlock Grid.Row="1" Text="型號" Classes="metric-label" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="InfoModel" Text="—"
-                               FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-
-                    <TextBlock Grid.Row="2" Text="介面" Classes="metric-label" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="InfoInterface" Text="—"
-                               FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
-
-                    <TextBlock Grid.Row="3" Text="序號" Classes="metric-label" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="InfoSerial" Text="—"
-                               FontSize="12" FontFamily="{StaticResource MonoFont}"
-                               Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
-
-                    <TextBlock Grid.Row="4" Text="檔案系統" Classes="metric-label" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="InfoFs" Text="—"
-                               FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
-
-                    <TextBlock Grid.Row="5" Text="媒體" Classes="metric-label" Margin="0,0,0,10"/>
-                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="InfoMedia" Text="—"
-                               FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,10"/>
-
-                    <TextBlock Grid.Row="7" Text="剩餘容量" Classes="metric-label" VerticalAlignment="Center"/>
-                    <Grid Grid.Row="7" Grid.Column="1">
-                      <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                      </Grid.RowDefinitions>
-                      <TextBlock x:Name="InfoCapacity" Text="—" FontSize="12"
-                                 Foreground="{StaticResource Text}" Margin="0,0,0,4"/>
-                      <Border x:Name="CapacityTrack" Grid.Row="1" Height="8" CornerRadius="4"
-                              Background="{StaticResource PanelRaised}">
-                        <Border x:Name="CapacityBar" Height="8" CornerRadius="4"
-                                Background="{StaticResource Accent}"
-                                HorizontalAlignment="Left" Width="0"/>
-                      </Border>
-                    </Grid>
-                  </Grid>
-                </Grid>
-              </Border>
-
-              <Border Grid.Column="2" Classes="card">
-                <Grid>
-                  <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                  </Grid.RowDefinitions>
-                  <TextBlock Text="最大效能（測試結果）" Classes="section"/>
-                  <Grid Grid.Row="1">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <ctrl:SpeedGaugeControl x:Name="ReadGauge" Grid.Column="0"
-                                            Title="最大讀取速度" Unit="MB/s" MaxScale="8000"/>
-                    <ctrl:SpeedGaugeControl x:Name="WriteGauge" Grid.Column="1"
-                                            Title="最大寫入速度" Unit="MB/s" MaxScale="8000"/>
-                  </Grid>
-                  <TextBlock Grid.Row="2" x:Name="GaugeHint"
-                             Text="執行 Quick Test 或傳輸曲線測試後顯示峰值"
-                             FontSize="11" Foreground="{StaticResource MutedDim}"
-                             HorizontalAlignment="Center" Margin="0,8,0,0"/>
-                </Grid>
-              </Border>
-            </Grid>
-
-            <Grid Grid.Row="2">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-
-              <Border Grid.Column="0" Classes="card" Padding="14">
-                <Grid>
-                  <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                  </Grid.RowDefinitions>
-                  <Grid Margin="0,0,0,8">
+                <StackPanel Spacing="12">
+                  <ctrl:SpeedGaugeControl x:Name="ReadGauge" Title="讀取峰值" Height="176" MaxScale="8000"/>
+                  <Grid>
                     <TextBlock Text="讀取速度曲線" FontSize="13" FontWeight="SemiBold"/>
-                    <Border HorizontalAlignment="Right" Background="{StaticResource PanelRaised}"
-                            CornerRadius="6" Padding="8,4">
-                      <TextBlock x:Name="ReadAvgBadge" Text="平均：— MB/s"
-                                 FontSize="11" Foreground="{StaticResource ReadColor}"/>
-                    </Border>
+                    <TextBlock x:Name="ReadAvgBadge" Text="平均：— MB/s" FontSize="12"
+                               Foreground="{StaticResource ReadColor}" HorizontalAlignment="Right"/>
                   </Grid>
-                  <Border Grid.Row="1" Background="{StaticResource ChartBg}" CornerRadius="8"
-                          MinHeight="140" ClipToBounds="True">
+                  <Border Background="{StaticResource ChartBg}" CornerRadius="8" Height="150" ClipToBounds="True">
                     <Canvas x:Name="ReadChartCanvas" Margin="40,12,12,24"/>
                   </Border>
-                </Grid>
+                </StackPanel>
               </Border>
-
-              <Border Grid.Column="2" Classes="card" Padding="14">
-                <Grid>
-                  <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                  </Grid.RowDefinitions>
-                  <Grid Margin="0,0,0,8">
+              <Border Grid.Column="2" Classes="card">
+                <StackPanel Spacing="12">
+                  <ctrl:SpeedGaugeControl x:Name="WriteGauge" Title="寫入峰值" Height="176" MaxScale="8000"/>
+                  <Grid>
                     <TextBlock Text="寫入速度曲線" FontSize="13" FontWeight="SemiBold"/>
-                    <Border HorizontalAlignment="Right" Background="{StaticResource PanelRaised}"
-                            CornerRadius="6" Padding="8,4">
-                      <TextBlock x:Name="WriteAvgBadge" Text="平均：— MB/s"
-                                 FontSize="11" Foreground="{StaticResource WriteColor}"/>
-                    </Border>
+                    <TextBlock x:Name="WriteAvgBadge" Text="平均：— MB/s" FontSize="12"
+                               Foreground="{StaticResource WriteColor}" HorizontalAlignment="Right"/>
                   </Grid>
-                  <Border Grid.Row="1" Background="{StaticResource ChartBg}" CornerRadius="8"
-                          MinHeight="140" ClipToBounds="True">
+                  <Border Background="{StaticResource ChartBg}" CornerRadius="8" Height="150" ClipToBounds="True">
                     <Canvas x:Name="WriteChartCanvas" Margin="40,12,12,24"/>
                   </Border>
-                </Grid>
+                </StackPanel>
               </Border>
             </Grid>
-
-            <Border Grid.Row="4" Classes="card" Padding="14">
+            <TextBlock x:Name="GaugeHint" Text="快速測試可查看峰值，傳輸曲線測試可查看速度變化。"
+                       Classes="metric-label" HorizontalAlignment="Center"/>
+            <Border>
               <StackPanel>
-                <TextBlock Text="進階資訊" Classes="section"/>
                 <UniformGrid Rows="1" Columns="5">
                   <Border Background="{StaticResource PanelRaised}" CornerRadius="10"
                           Padding="14,12" Margin="0,0,8,0">
@@ -294,7 +205,7 @@
                       <TextBlock Text="平均讀取" Classes="metric-label"/>
                       <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                         <TextBlock x:Name="AvgReadText" Text="—" Classes="metric-value"
-                                   Foreground="{StaticResource WriteColor}" FontSize="20"/>
+                                   Foreground="{StaticResource ReadColor}" FontSize="20"/>
                         <TextBlock Text=" MB/s" FontSize="11" Foreground="{StaticResource MutedDim}"
                                    VerticalAlignment="Bottom" Margin="2,0,0,4"/>
                       </StackPanel>
@@ -315,7 +226,7 @@
                   <Border Background="{StaticResource PanelRaised}" CornerRadius="10"
                           Padding="14,12" Margin="0,0,8,0">
                     <StackPanel>
-                      <TextBlock Text="Burst 峰值" Classes="metric-label"/>
+                      <TextBlock Text="突發速度" Classes="metric-label"/>
                       <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                         <TextBlock x:Name="BurstText" Text="—" Classes="metric-value"
                                    Foreground="{StaticResource OrangeColor}" FontSize="20"/>
@@ -338,7 +249,7 @@
                 </UniformGrid>
               </StackPanel>
             </Border>
-          </Grid>
+          </StackPanel>
         </ScrollViewer>
 
         <!-- Benchmark -->
@@ -357,15 +268,15 @@
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
               <Grid Margin="0,0,0,8">
-                <TextBlock Text="Transfer Rate（測試範圍位置 → 速度）"
+                <TextBlock Text="傳輸速度  ·  MB/s"
                            FontSize="13" FontWeight="SemiBold"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                   <Border Width="14" Height="3" Background="{StaticResource ReadLine}"
                           Margin="0,0,6,0" VerticalAlignment="Center"/>
-                  <TextBlock Text="Read" Foreground="{StaticResource ReadColor}" FontSize="11" Margin="0,0,14,0"/>
+                  <TextBlock Text="讀取" Foreground="{StaticResource ReadColor}" FontSize="11" Margin="0,0,14,0"/>
                   <Border Width="14" Height="3" Background="{StaticResource WriteLine}"
                           Margin="0,0,6,0" VerticalAlignment="Center"/>
-                  <TextBlock Text="Write" Foreground="{StaticResource WriteColor}" FontSize="11"/>
+                  <TextBlock Text="寫入" Foreground="{StaticResource WriteColor}" FontSize="11"/>
                 </StackPanel>
               </Grid>
               <Border Grid.Row="1" Background="{StaticResource ChartBg}" CornerRadius="8" ClipToBounds="True">
@@ -373,7 +284,7 @@
               </Border>
               <Grid Grid.Row="2" Margin="48,6,16,0">
                 <TextBlock Text="0%" FontSize="10" Foreground="{StaticResource MutedDim}"/>
-                <TextBlock Text="Position on test range" FontSize="10"
+                <TextBlock Text="測試範圍位置" FontSize="10"
                            Foreground="{StaticResource MutedDim}" HorizontalAlignment="Center"/>
                 <TextBlock Text="100%" FontSize="10" Foreground="{StaticResource MutedDim}"
                            HorizontalAlignment="Right"/>
@@ -384,35 +295,35 @@
           <UniformGrid Grid.Row="2" Rows="1" Columns="5">
             <Border Classes="card" Margin="0,0,8,0" Padding="14,12">
               <StackPanel>
-                <TextBlock Text="Minimum" Classes="metric-label"/>
+                <TextBlock Text="最低速度" Classes="metric-label"/>
                 <TextBlock x:Name="MinText" Text="—" Classes="metric-value" Foreground="{StaticResource ReadColor}"/>
                 <TextBlock Text="MB/s" FontSize="10" Foreground="{StaticResource MutedDim}"/>
               </StackPanel>
             </Border>
             <Border Classes="card" Margin="0,0,8,0" Padding="14,12">
               <StackPanel>
-                <TextBlock Text="Maximum" Classes="metric-label"/>
+                <TextBlock Text="最高速度" Classes="metric-label"/>
                 <TextBlock x:Name="MaxText" Text="—" Classes="metric-value" Foreground="{StaticResource ReadColor}"/>
                 <TextBlock Text="MB/s" FontSize="10" Foreground="{StaticResource MutedDim}"/>
               </StackPanel>
             </Border>
             <Border Classes="card" Margin="0,0,8,0" Padding="14,12">
               <StackPanel>
-                <TextBlock Text="Average" Classes="metric-label"/>
-                <TextBlock x:Name="AvgText" Text="—" Classes="metric-value" Foreground="{StaticResource WriteColor}"/>
+                <TextBlock Text="平均速度" Classes="metric-label"/>
+                <TextBlock x:Name="AvgText" Text="—" Classes="metric-value" Foreground="{StaticResource ReadColor}"/>
                 <TextBlock Text="MB/s" FontSize="10" Foreground="{StaticResource MutedDim}"/>
               </StackPanel>
             </Border>
             <Border Classes="card" Margin="0,0,8,0" Padding="14,12">
               <StackPanel>
-                <TextBlock Text="Access time" Classes="metric-label"/>
+                <TextBlock Text="存取時間" Classes="metric-label"/>
                 <TextBlock x:Name="AccessTextBench" Text="—" Classes="metric-value" Foreground="{StaticResource OrangeColor}"/>
                 <TextBlock Text="ms" FontSize="10" Foreground="{StaticResource MutedDim}"/>
               </StackPanel>
             </Border>
             <Border Classes="card" Padding="14,12">
               <StackPanel>
-                <TextBlock Text="Burst rate" Classes="metric-label"/>
+                <TextBlock Text="突發速度" Classes="metric-label"/>
                 <TextBlock x:Name="BurstTextBench" Text="—" Classes="metric-value" Foreground="{StaticResource OrangeColor}"/>
                 <TextBlock Text="MB/s" FontSize="10" Foreground="{StaticResource MutedDim}"/>
               </StackPanel>
@@ -420,7 +331,7 @@
           </UniformGrid>
         </Grid>
 
-        <!-- Quick Test -->
+        <!-- 快速測試 -->
         <Grid x:Name="PageQuick" IsVisible="False">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -439,9 +350,9 @@
               </Grid.ColumnDefinitions>
               <TextBlock Grid.Column="0" Text="測試項目" FontWeight="SemiBold" FontSize="12"
                          Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="1" Text="Read" FontSize="12" FontWeight="SemiBold"
+              <TextBlock Grid.Column="1" Text="讀取" FontSize="12" FontWeight="SemiBold"
                          Foreground="{StaticResource ReadColor}" HorizontalAlignment="Center"/>
-              <TextBlock Grid.Column="3" Text="Write" FontSize="12" FontWeight="SemiBold"
+              <TextBlock Grid.Column="3" Text="寫入" FontSize="12" FontWeight="SemiBold"
                          Foreground="{StaticResource WriteColor}" HorizontalAlignment="Center"/>
             </Grid>
           </Border>
@@ -475,9 +386,9 @@
 
         <!-- Settings -->
         <ScrollViewer x:Name="PageSettings" IsVisible="False" VerticalScrollBarVisibility="Auto">
-          <Border Classes="card" MaxWidth="520" HorizontalAlignment="Left">
+          <Border Classes="card" Width="540" VerticalAlignment="Top" Padding="26">
             <StackPanel>
-              <TextBlock Text="測試設定" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
+              <TextBlock Text="測試參數" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
 
               <TextBlock Text="測試大小" Classes="metric-label"/>
               <ComboBox x:Name="SizeCombo" Margin="0,6,0,14" SelectedIndex="2">
@@ -527,14 +438,14 @@
           </Grid.ColumnDefinitions>
 
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock x:Name="StatusText" Text="就緒 — 選擇磁碟區後開始測試"
+            <TextBlock x:Name="StatusText" MaxWidth="310" TextTrimming="CharacterEllipsis" Text="就緒 — 選擇磁碟區後開始測試"
                        Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
-            <ProgressBar x:Name="ProgressBar" Width="180" Height="6" Minimum="0" Maximum="100"
+            <ProgressBar x:Name="ProgressBar" Width="110" Height="6" Minimum="0" Maximum="100"
                          Margin="16,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
 
           <StackPanel Grid.Column="1" Orientation="Horizontal">
-            <Button x:Name="StartQuickButton" Content="▶  Quick Test"
+            <Button x:Name="StartQuickButton" Content="▶  快速測試"
                     Classes="primary" Click="StartQuickButton_Click" Margin="0,0,8,0"
                     ToolTip.Tip="CrystalDiskMark 風格四項快速測試"/>
             <Button x:Name="StartButton" Content="▶  傳輸曲線測試"

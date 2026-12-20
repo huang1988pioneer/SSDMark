@@ -9,7 +9,7 @@ public partial class SpeedGaugeControl : UserControl
 {
     private double _value;
     private double _max = 8000;
-    private Color _accent = Color.FromRgb(0x3B, 0x82, 0xF6);
+    private Color _accent = Color.FromRgb(0x58, 0xE1, 0xCA);
 
     public SpeedGaugeControl()
     {
@@ -50,6 +50,7 @@ public partial class SpeedGaugeControl : UserControl
             if (value is ISolidColorBrush scb)
             {
                 _accent = scb.Color;
+                TitleText.Foreground = value;
                 Redraw();
             }
         }
@@ -92,14 +93,24 @@ public partial class SpeedGaugeControl : UserControl
         }
         if (w < 40 || h < 40) return;
 
-        double size = Math.Min(w, h * 1.65);
+        double size = Math.Min(w, h * 1.88);
         double cx = w / 2;
         double cy = h * 0.92;
         double r = size * 0.42;
         double thickness = Math.Clamp(r * 0.18, 8, 14);
 
-        var trackBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x2D, 0x45));
-        GaugeCanvas.Children.Add(MakeArc(cx, cy, r, 180, 360, thickness, trackBrush));
+        var trackBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x38, 0x40));
+        for (int i = 0; i <= 40; i++)
+        {
+            double angle = 180 + i * 4.5;
+            GaugeCanvas.Children.Add(new Line
+            {
+                StartPoint = Polar(cx, cy, r - thickness / 2, angle),
+                EndPoint = Polar(cx, cy, r + thickness / 2, angle),
+                Stroke = i % 5 == 0 ? new SolidColorBrush(_accent) : trackBrush,
+                StrokeThickness = 3
+            });
+        }
 
         double ratio = Math.Clamp(_value / Math.Max(_max, 1), 0, 1);
         if (ratio > 0.002)
