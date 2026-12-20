@@ -29,7 +29,7 @@
             </Border>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="SSDMark" FontSize="19" FontWeight="Bold"/>
-              <TextBlock Text="DISK BENCHMARK   /   1.2" FontSize="10" Foreground="{StaticResource MutedDim}"/>
+              <TextBlock Text="DISK BENCHMARK   /   1.3" FontSize="10" Foreground="{StaticResource MutedDim}"/>
             </StackPanel>
           </StackPanel>
         </Border>

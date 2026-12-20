@@ -13,7 +13,7 @@
     <Product>SSDMark</Product>
     <AssemblyTitle>SSDMark</AssemblyTitle>
     <Description>SSD performance monitor — max read/write, multi-volume (Avalonia)</Description>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <UseAppHost>true</UseAppHost>
   </PropertyGroup>
 
