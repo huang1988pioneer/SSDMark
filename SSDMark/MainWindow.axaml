@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctrl="using:SSDMark.Controls"
         x:Class="SSDMark.MainWindow"
+        Icon="/Assets/SSDMark.png"
         Title="SSDMark — SSD 效能監控"
         Height="860" Width="1280"
         MinHeight="700" MinWidth="1100"

@@ -1,55 +1,38 @@
+<img src="SSDMark/Assets/SSDMark.png" alt="SSDMark 圖標" width="88">
+
 # SSDMark — SSD 效能監控
 
-跨平台磁碟效能工具（**Avalonia**），深色儀表板介面：
+SSDMark 是以 Avalonia 開發的磁碟效能工具，支援 **macOS、Windows 和 Linux**。
 
-- **磁碟區選擇**：側欄列出本機固定／抽取式磁碟區，一鍵切換
-- **最大讀／寫速度**：半圓儀表顯示峰值（Quick Test SEQ1M 或傳輸曲線 Maximum）
-- **SSD 資訊**：型號、介面、序號、檔案系統、剩餘容量
-- **傳輸曲線**：HD Tune 風格循序讀寫曲線 + Min / Max / Avg / Access / Burst
-- **Quick Test**：CrystalDiskMark 風格四項（SEQ / RND）
+![SSDMark 效能總覽，左側為磁碟區清單，中間並排顯示讀取與寫入峰值及速度曲線](docs/images/overview.png)
 
-支援 **macOS / Windows / Linux**。
+*截圖使用模擬磁碟資訊與測試數據，僅供介面示範。*
+
+## 如何查看效能
+
+1. 在左側選擇磁碟區，確認上方的型號、介面和可用容量。
+2. 執行 **快速測試**，比較四項循序與隨機讀寫結果。總覽以薄荷綠顯示讀取峰值，橘色顯示寫入峰值。
+3. 執行 **傳輸曲線測試**，觀察不同位置的速度變化。要同時顯示寫入曲線，請先在「測試設定」勾選「包含寫入曲線」。
+4. 測試完成後，按 **匯出報告** 儲存結果。
 
 ## 建置與執行
+
+請先安裝 .NET 10 SDK，並在儲存庫根目錄執行下列指令。
 
 ### macOS
 
 ```bash
-cd SSDMark
-dotnet build SSDMark/SSDMark.csproj -c Release
-dotnet run -c Release --project SSDMark/SSDMark.csproj
+./scripts/package-macos.sh
+open release/SSDMark.app
 ```
 
-或直接：
+打包後可在 Finder 直接按兩下 **SSDMark.app** 啟動，無須開啟終端機。這個版本使用本機臨時簽章，未經 Apple 公證。
+
+### 開發模式（macOS、Windows、Linux）
 
 ```bash
 dotnet run -c Release --project SSDMark/SSDMark.csproj
 ```
-
-### Windows
-
-```powershell
-dotnet build SSDMark\SSDMark.csproj -c Release
-dotnet run -c Release --project SSDMark\SSDMark.csproj
-```
-
-### 發佈單檔（macOS arm64）
-
-```bash
-dotnet publish SSDMark/SSDMark.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
-./publish/osx-arm64/SSDMark
-```
-
-目標框架：`net10.0`（與本機已安裝的 .NET 執行階段一致）。
-
-
-## 使用建議
-
-1. 左側選擇磁碟區
-2. **Quick Test**：快速得到最大循序讀寫（儀表會更新）
-3. **傳輸曲線測試**：沿測試檔範圍掃描，繪製速度曲線
-4. 系統碟會提示確認；建議開啟 **Direct I/O**
-5. 測試結束可 **匯出報告**
 
 ## Direct I/O
 
