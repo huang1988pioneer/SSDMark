@@ -9,7 +9,4 @@ public sealed class BenchmarkConfig
     public bool DirectIo { get; set; } = true;
     public bool MeasureWrite { get; set; } = false;
     public string DriveRoot { get; set; } = OperatingSystem.IsWindows() ? @"C:\" : "/";
-
-    public string TestFilePath =>
-        TestPathHelper.GetTestFilePath(DriveRoot, "SSDMark_HDTune_Test.tmp");
 }

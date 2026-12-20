@@ -36,6 +36,7 @@ public partial class SpeedGaugeControl : UserControl
         get => _max;
         set
         {
+            if (_max == value) return;
             _max = Math.Max(value, 1);
             MaxLabel.Text = FormatScale(_max);
             Redraw();
@@ -61,6 +62,7 @@ public partial class SpeedGaugeControl : UserControl
         get => _value;
         set
         {
+            if (_value == value) return;
             _value = Math.Max(0, value);
             ValueText.Text = _value <= 0 ? "—" : _value.ToString("F0");
             Redraw();
@@ -76,9 +78,7 @@ public partial class SpeedGaugeControl : UserControl
 
     public void Clear()
     {
-        _value = 0;
-        ValueText.Text = "—";
-        Redraw();
+        SetValue(0, 8000);
     }
 
     private void Redraw()
@@ -97,6 +97,8 @@ public partial class SpeedGaugeControl : UserControl
         double cx = w / 2;
         double cy = h * 0.92;
         double r = size * 0.42;
+        ScaleLabels.Width = r * 2 + 28;
+        ValueText.FontSize = Math.Min(36, r * 0.33);
         double thickness = Math.Clamp(r * 0.18, 8, 14);
 
         var trackBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x38, 0x40));

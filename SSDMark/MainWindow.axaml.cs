@@ -10,6 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SSDMark.Benchmark;
 using SSDMark.Controls;
+using QuickResult = SSDMark.Benchmark.QuickTestEngine.QuickTestResult;
 using IoPath = System.IO.Path;
 
 namespace SSDMark;
@@ -17,144 +18,115 @@ namespace SSDMark;
 public partial class MainWindow : Window
 {
     private CancellationTokenSource? _cts;
-    private BenchmarkResult? _lastResult;
-    private readonly BenchmarkEngine _engine = new();
+    private readonly Func<List<DriveDetails>> _loadDrives;
+    private readonly Func<BenchmarkConfig, CancellationToken, Task<BenchmarkResult>> _runCurve;
+    private readonly Func<BenchmarkConfig, CancellationToken, Task<List<QuickResult>>> _runQuick;
     private readonly List<TransferSample> _liveSamples = new();
+    private readonly List<QuickResult> _liveQuick = new();
     private double _yMax = 100;
-
-    private CancellationTokenSource? _quickCts;
-    private readonly QuickTestEngine _quickEngine = new();
-    private List<QuickTestEngine.QuickTestResult>? _quickResults;
-    private TestRowControl.DisplayUnit _currentUnit = TestRowControl.DisplayUnit.MBps;
-
+    private TestRowControl.DisplayUnit _unit;
+    private bool _loading;
+    private bool _runningQuick;
+    private bool _closingAfterTest;
+    private bool QuickOverview => _cts != null ? _runningQuick : _selectedDrive?.QuickLatest == true;
     private DriveItem? _selectedDrive;
-    private readonly List<DriveItem> _drives = new();
     private readonly Dictionary<Button, DriveItem> _driveButtons = new();
     private string _currentPage = "Overview";
 
-    private static readonly IBrush DriveSelectedBg = new SolidColorBrush(Color.FromRgb(0x19, 0x3A, 0x37));
-    private static readonly IBrush DriveNormalFg = new SolidColorBrush(Color.FromRgb(0xB2, 0xBB, 0xC6));
-    private static readonly IBrush DriveSelectedFg = new SolidColorBrush(Color.FromRgb(0xE8, 0xEE, 0xF7));
+    public MainWindow() : this(LoadDrives, new BenchmarkEngine(), new QuickTestEngine()) { }
 
-    public MainWindow()
+    private MainWindow(Func<List<DriveDetails>> loadDrives, BenchmarkEngine engine, QuickTestEngine quick)
+        : this(loadDrives, engine.RunAsync, quick.RunAsync)
+    {
+        engine.ProgressChanged += OnProgress;
+        quick.ProgressChanged += OnQuickProgress;
+    }
+
+    internal MainWindow(Func<List<DriveDetails>> loadDrives,
+        Func<BenchmarkConfig, CancellationToken, Task<BenchmarkResult>> runCurve,
+        Func<BenchmarkConfig, CancellationToken, Task<List<QuickResult>>> runQuick)
     {
         InitializeComponent();
-        Opened += (_, _) =>
+        _loadDrives = loadDrives;
+        _runCurve = runCurve;
+        _runQuick = runQuick;
+        VersionLabel.Text = $"DISK BENCHMARK   /   {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
+        Closing += (_, e) =>
+        {
+            if (_cts == null) return;
+            // Keep the dispatcher alive until the engine has removed its temporary file.
+            e.Cancel = true;
+            _closingAfterTest = true;
+            StopTest();
+        };
+        Opened += async (_, _) =>
         {
             ReadGauge.AccentBrush = (IBrush)this.FindResource("ReadColor")!;
             WriteGauge.AccentBrush = (IBrush)this.FindResource("WriteColor")!;
-            RefreshDrives();
-            DrawAllCharts();
             InitQuickRows();
-            ShowPage("Overview");
+            await RefreshDrivesAsync();
         };
-
-        ChartCanvas.SizeChanged += (_, _) => DrawAllCharts();
+        SizeChanged += (_, _) => SizeOverview();
+        ChartCanvas.SizeChanged += (_, _) =>
+        {
+            ResetCursor();
+            DrawAllCharts();
+        };
         ReadChartCanvas.SizeChanged += (_, _) => DrawAllCharts();
         WriteChartCanvas.SizeChanged += (_, _) => DrawAllCharts();
-
-        _engine.ProgressChanged += OnProgress;
-        _quickEngine.ProgressChanged += OnQuickProgress;
     }
 
-    private void RefreshDrives()
+    private static List<DriveDetails> LoadDrives()
     {
-        string? prevRoot = _selectedDrive?.Root;
-        DriveListPanel.Children.Clear();
-        _drives.Clear();
-        _driveButtons.Clear();
+        var volumes = new List<DriveDetails>();
+        foreach (var drive in DriveInfoService.ListBenchmarkVolumes())
+        {
+            try { volumes.Add(DriveInfoService.GetDetails(drive.Name)); }
+            catch (IOException) { /* A volume may disappear during enumeration. */ }
+            catch (UnauthorizedAccessException) { }
+        }
+        return volumes;
+    }
 
-        List<DriveInfo> volumes;
+    private async Task RefreshDrivesAsync()
+    {
+        if (_loading || _cts != null) return;
+        _loading = true;
+        UpdateActions();
+        SetStatus("正在搜尋磁碟區…", false);
+        var previous = _driveButtons.Values.ToList();
+        var prevRoot = _selectedDrive?.Root;
+        List<DriveDetails> volumes;
         try
         {
-            volumes = DriveInfoService.ListBenchmarkVolumes();
+            volumes = await Task.Run(_loadDrives);
         }
         catch (Exception ex)
         {
-            SidebarHint.Text = "磁碟列舉失敗: " + ex.Message;
-            ClearDriveInfo();
+            _loading = false;
+            UpdateActions();
+            SetStatus($"無法重新整理磁碟區 · {ex.Message}", false);
             return;
         }
+        _loading = false;
 
+        DriveListPanel.Children.Clear();
+        _driveButtons.Clear();
         foreach (var d in volumes)
         {
-            try
-            {
-                // Canonical root for tests: prefer DriveInfo.Name as-is
-                string root = d.Name;
-                string label = "磁碟";
-                string model = "";
-                long total = 0;
-                try
-                {
-                    var det = DriveInfoService.GetDetails(root);
-                    root = string.IsNullOrWhiteSpace(det.Root) ? root : det.Root;
-                    total = det.TotalSize;
-                    label = !string.IsNullOrWhiteSpace(det.VolumeLabel)
-                        ? det.VolumeLabel!
-                        : FriendlyLabelFromRoot(root);
-                    if (!string.IsNullOrWhiteSpace(det.Model) &&
-                        !string.Equals(det.Model, label, StringComparison.OrdinalIgnoreCase))
-                        model = det.Model!;
-                }
-                catch
-                {
-                    label = FriendlyLabelFromRoot(root);
-                    try { total = d.TotalSize; } catch { /* ignore */ }
-                }
-
-                // Short label: volume name only (e.g. "adata") — easy to spot
-                string sizeHint = total > 0 ? $" · {FormatBytes(total)}" : "";
-                string shortLabel = label + sizeHint;
-                string display = string.IsNullOrEmpty(model)
-                    ? $"{label}  ({FormatRoot(root)})"
-                    : $"{label}  ({FormatRoot(root)})  [{model}]";
-
-                var item = new DriveItem
-                {
-                    Root = root,
-                    Display = display,
-                    ShortLabel = shortLabel,
-                    Info = d
-                };
-                _drives.Add(item);
-
-                var btn = new Button
-                {
-                    Classes = { "drive" },
-                    Tag = item,
-                    Content = BuildDriveContent(item, false)
-                };
-                ToolTip.SetTip(btn, display);
-                btn.Click += DriveItem_Click;
-                _driveButtons[btn] = item;
-                DriveListPanel.Children.Add(btn);
-            }
-            catch
-            {
-                // one bad volume must not drop the rest
-            }
+            // A different disk can reuse the same mount point after reconnecting.
+            var item = previous.FirstOrDefault(p => p.Matches(d)) ?? new DriveItem(d);
+            item.Details = d;
+            var btn = new Button { Classes = { "drive" }, Tag = item };
+            ToolTip.SetTip(btn, $"{item.Label}  ·  {FormatRoot(d.Root)}");
+            btn.Click += DriveItem_Click;
+            _driveButtons[btn] = item;
+            DriveListPanel.Children.Add(btn);
         }
-
-        SidebarHint.Text = _drives.Count == 0
-            ? "未發現可測試磁碟區"
-            : string.Join(" · ", _drives.Select(x =>
-            {
-                string n = DriveInfoService.NormalizeRootKey(x.Root);
-                return n.StartsWith("/Volumes/", StringComparison.Ordinal)
-                    ? n["/Volumes/".Length..]
-                    : FriendlyLabelFromRoot(x.Root);
-            }));
-
-        DriveItem? pick = _drives.FirstOrDefault(d =>
-                RootsEqual(d.Root, prevRoot))
-            ?? PreferDefaultDrive(_drives)
-            ?? _drives.FirstOrDefault();
-
-        if (pick != null)
-            SelectDrive(pick);
-        else
-            ClearDriveInfo();
+        var drives = _driveButtons.Values.ToList();
+        var pick = drives.FirstOrDefault(d => RootsEqual(d.Root, prevRoot))
+                   ?? PreferDefaultDrive(drives) ?? drives.FirstOrDefault();
+        SelectDrive(pick);
     }
 
     private static string FriendlyLabelFromRoot(string root)
@@ -174,7 +146,7 @@ public partial class MainWindow : Window
         return string.Equals(
             DriveInfoService.NormalizeRootKey(a),
             DriveInfoService.NormalizeRootKey(b),
-            StringComparison.OrdinalIgnoreCase);
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     private static DriveItem? PreferDefaultDrive(List<DriveItem> drives)
@@ -183,11 +155,7 @@ public partial class MainWindow : Window
         return drives
                    .Where(d => DriveInfoService.NormalizeRootKey(d.Root)
                        .StartsWith("/Volumes/", StringComparison.Ordinal))
-                   .OrderByDescending(d =>
-                   {
-                       try { return d.Info.TotalSize; }
-                       catch { return 0L; }
-                   })
+                   .OrderByDescending(d => d.Details.TotalSize)
                    .FirstOrDefault()
                ?? drives.FirstOrDefault(d =>
                    RootsEqual(d.Root, "/System/Volumes/Data"))
@@ -204,68 +172,58 @@ public partial class MainWindow : Window
         return name.TrimEnd('/');
     }
 
-    private static StackPanel BuildDriveContent(DriveItem item, bool selected)
+    private Control BuildDriveContent(DriveItem item, bool selected)
     {
-        var fg = selected ? DriveSelectedFg : DriveNormalFg;
-        // Show friendly name first (e.g. "adata · 477 GB"), never bury it under a long path
-        string text = item.ShortLabel;
-        if (text.Length > 32)
-            text = text[..32] + "…";
-        return new StackPanel
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*") };
+        grid.Children.Add(new Avalonia.Controls.Shapes.Path
         {
-            Orientation = Avalonia.Layout.Orientation.Horizontal,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = "▣",
-                    FontSize = 12,
-                    Foreground = selected
-                        ? new SolidColorBrush(Color.FromRgb(0x58, 0xE1, 0xCA))
-                        : DriveNormalFg,
-                    Margin = new Thickness(0, 0, 8, 0),
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                },
-                new TextBlock
-                {
-                    Text = text,
-                    FontSize = 12,
-                    FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal,
-                    Foreground = fg,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                }
-            }
-        };
+            Data = Geometry.Parse("M1 9L4 2H16L19 9V15H1Z M1 9H19 M4 12H6 M8 12H10"),
+            Width = 20, Height = 18, StrokeThickness = 1.5,
+            Stroke = (IBrush)this.FindResource(selected ? "Accent" : "Muted")!,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+        });
+        var details = new StackPanel { Spacing = 4 };
+        details.Children.Add(new TextBlock
+        {
+            Text = item.Label, FontSize = 13, FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        var d = item.Details;
+        details.Children.Add(new TextBlock
+        {
+            Text = $"{FormatBytes(d.TotalSize)}  ·  {d.DriveFormat}",
+            FontSize = 11, Foreground = (IBrush)this.FindResource("Muted")!,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Grid.SetColumn(details, 1);
+        grid.Children.Add(details);
+        return grid;
     }
 
     private void DriveItem_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is DriveItem item)
+        if (sender is Button { Tag: DriveItem item } && item != _selectedDrive)
             SelectDrive(item);
     }
 
-    private void SelectDrive(DriveItem item)
+    private void SelectDrive(DriveItem? item)
     {
         _selectedDrive = item;
+        foreach (var (btn, drive) in _driveButtons)
+        {
+            btn.Classes.Set("selected", drive == item);
+            btn.Content = BuildDriveContent(drive, drive == item);
+        }
+        if (item != null)
+            ApplyDriveInfo(item.Details);
+        else
+            ClearDriveInfo();
 
-        foreach (var (btn, di) in _driveButtons)
-        {
-            bool sel = ReferenceEquals(di, item);
-            btn.Classes.Set("selected", sel);
-            btn.Background = sel ? DriveSelectedBg : Brushes.Transparent;
-            btn.Content = BuildDriveContent(di, sel);
-        }
-
-        try
-        {
-            var det = DriveInfoService.GetDetails(item.Root);
-            ApplyDriveInfo(det);
-        }
-        catch (Exception ex)
-        {
-            HeaderSub.Text = ex.Message;
-        }
+        RestoreResults();
+        SetStatus(item == null ? "找不到可測試的磁碟區，請連接磁碟後重新整理" :
+            item.HasResults ? "已載入此磁碟區的測試結果" : "選擇下方測試，開始測量讀寫效能", false);
+        ProgressBar.Value = item?.HasResults == true ? 100 : 0;
     }
 
     private void ApplyDriveInfo(DriveDetails d)
@@ -276,8 +234,7 @@ public partial class MainWindow : Window
             : d.VolumeLabel;
         string model = string.IsNullOrWhiteSpace(d.Model) ? "" : d.Model!;
 
-        // Big title: volume name (adata), not a clipped path
-        DriveLetterBig.Text = label.Length > 18 ? label[..18] + "…" : label;
+        DriveLetterBig.Text = label;
         HeaderSub.Text = string.IsNullOrEmpty(model)
             ? letter
             : $"{letter} · {model}";
@@ -316,7 +273,7 @@ public partial class MainWindow : Window
         CapacityBar.Value = 0;
     }
 
-    private void RefreshButton_Click(object? sender, RoutedEventArgs e) => RefreshDrives();
+    private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshDrivesAsync();
 
     private void Nav_Click(object? sender, RoutedEventArgs e)
     {
@@ -324,12 +281,27 @@ public partial class MainWindow : Window
             ShowPage(page);
     }
 
+    private void SizeOverview()
+    {
+        double extra = Math.Max(0, Bounds.Height - 700);
+        ReadGauge.Height = WriteGauge.Height = Math.Min(QuickOverview ? 168 : 216, 138 + extra * .3);
+        ReadPlotFrame.Height = WritePlotFrame.Height = Math.Clamp(100 + extra * .55, 100, 360);
+    }
+
     private void ShowPage(string page)
     {
         _currentPage = page;
-        PageOverview.IsVisible = page == "Overview";
+        SizeOverview();
+        PageOverview.IsVisible = page is "Overview" or "Quick";
+        OverviewTop.IsVisible = page == "Overview";
         PageBenchmark.IsVisible = page == "Benchmark";
-        PageQuick.IsVisible = page == "Quick";
+        PageQuick.IsVisible = page == "Quick" || (page == "Overview" && QuickOverview);
+        ReadPlot.IsVisible = WritePlot.IsVisible = CurveStats.IsVisible = !QuickOverview;
+        PageOverview.Offset = default;
+        bool hasCurve = !QuickOverview && _liveSamples.Count > 0;
+        DetailButton.Tag = hasCurve ? "Benchmark" : "Settings";
+        DetailButton.Content = hasCurve ? "查看完整曲線  →" : "測試設定  →";
+        ResetCursor();
         PageSettings.IsVisible = page == "Settings";
 
         SetNavActive(NavOverview, page == "Overview");
@@ -345,102 +317,115 @@ public partial class MainWindow : Window
             _ => "效能總覽"
         };
 
-        if (_selectedDrive != null)
-        {
-            try
-            {
-                var det = DriveInfoService.GetDetails(_selectedDrive.Root);
-                ApplyDriveInfo(det);
-            }
-            catch { /* keep previous */ }
-        }
-
+        UpdateActions();
         DrawAllCharts();
     }
 
     private static void SetNavActive(Button btn, bool active) => btn.Classes.Set("active", active);
 
-    private async void StartButton_Click(object? sender, RoutedEventArgs e)
+    private async void StartButton_Click(object? sender, RoutedEventArgs e) => await RunTestAsync(false);
+
+    private async void StartQuickButton_Click(object? sender, RoutedEventArgs e) => await RunTestAsync(true);
+
+    private async Task RunTestAsync(bool quick)
     {
-        if (_selectedDrive is null)
-        {
-            await Dialogs.ShowInfoAsync(this, "SSDMark", "請先選擇要測試的磁碟區。");
-            return;
-        }
-
-        long mb = TagLong(SizeCombo, 1024);
-        int block = TagInt(BlockCombo, 65536);
-        int samples = TagInt(SampleCombo, 200);
-
+        var drive = _selectedDrive;
+        if (drive == null || _loading || _cts != null) return;
         var config = new BenchmarkConfig
         {
-            DriveRoot = _selectedDrive.Root,
-            TestSizeBytes = mb * 1024L * 1024L,
-            BlockSize = block,
-            SampleCount = samples,
+            DriveRoot = drive.Root,
+            TestSizeBytes = (quick ? 512 : TagLong(SizeCombo, 1024)) * 1024L * 1024L,
+            BlockSize = quick ? 65536 : TagInt(BlockCombo, 65536),
+            SampleCount = TagInt(SampleCombo, 200),
             DirectIo = DirectIoCheck.IsChecked == true,
-            MeasureWrite = WriteCheck.IsChecked == true,
+            MeasureWrite = !quick && WriteCheck.IsChecked == true,
             AccessTimeSamples = 100
         };
+        if (IsSystemVolume(drive.Root) && !await Dialogs.ShowYesNoAsync(this, "SSDMark",
+                $"將在系統磁碟區「{drive.Label}」建立 {FormatBytes(config.TestSizeBytes)} 的暫存檔。測試會讀寫磁碟，是否繼續？"))
+            return;
 
-        if (IsSystemVolume(_selectedDrive.Root))
-        {
-            bool ok = await Dialogs.ShowYesNoAsync(this, "SSDMark",
-                "即將測試系統碟。其他磁碟活動可能影響結果，是否繼續？");
-            if (!ok) return;
-        }
-
-        _liveSamples.Clear();
-        _lastResult = null;
-        _yMax = 100;
-        ClearStats();
-        DrawAllCharts();
-        ShowPage("Benchmark");
-
-        SetRunning(true);
-        _cts = new CancellationTokenSource();
-        SetStatus("開始傳輸曲線測試…", true);
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        _runningQuick = quick;
         ProgressBar.Value = 0;
+        if (quick)
+        {
+            _liveQuick.Clear();
+            DisplayQuickRows();
+            ReadGauge.Clear();
+            WriteGauge.Clear();
+        }
+        else
+        {
+            _liveSamples.Clear();
+            _yMax = 100;
+            ClearStats();
+        }
+        GaugeHint.Text = quick ? "快速測試進行中" : "傳輸曲線測試進行中";
+        ShowPage(quick ? "Quick" : "Benchmark");
+        SetStatus("準備測試檔…", true);
 
         try
         {
-            var result = await _engine.RunAsync(config, _cts.Token);
-            _lastResult = result;
-
-            if (result.Drive != null)
-                ApplyDriveInfo(result.Drive);
-
-            if (!string.IsNullOrEmpty(result.Error) && result.Error != "Cancelled")
+            if (quick)
             {
-                SetStatus("錯誤: " + result.Error, false);
-                await Dialogs.ShowErrorAsync(this, "SSDMark — 錯誤", result.Error);
-            }
-            else if (result.Error == "Cancelled")
-            {
-                SetStatus("已取消", false);
-                ApplyResults(result);
+                var results = await _runQuick(config, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                drive.Quick = results;
             }
             else
             {
-                ApplyResults(result);
-                SetStatus(
-                    $"完成 · {result.Elapsed.TotalSeconds:F1}s · avg {result.AvgReadMBps:F0} MB/s · access {result.AccessTimeMs:F2} ms",
-                    false);
-                ExportButton.IsEnabled = true;
-                ShowPage("Overview");
+                var result = await _runCurve(config, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                if (result.Error == "Cancelled") throw new OperationCanceledException();
+                if (!string.IsNullOrEmpty(result.Error)) throw new IOException(result.Error);
+                drive.Curve = result;
             }
+            drive.QuickLatest = quick;
+            ProgressBar.Value = 100;
+            SetStatus(quick ? "快速測試完成" : $"傳輸曲線測試完成 · {drive.Curve!.Samples.Count} 個取樣點", false);
+            _currentPage = "Overview";
+        }
+        catch (OperationCanceledException)
+        {
+            ProgressBar.Value = 0;
+            SetStatus("測試已取消", false);
         }
         catch (Exception ex)
         {
-            SetStatus("失敗", false);
-            await Dialogs.ShowErrorAsync(this, "SSDMark — 錯誤", ex.Message);
+            ProgressBar.Value = 0;
+            SetStatus("測試失敗", false);
+            await Dialogs.ShowErrorAsync(this, "SSDMark — 測試失敗", ex.Message);
         }
         finally
         {
-            SetRunning(false);
-            _cts?.Dispose();
             _cts = null;
+            if (_closingAfterTest) Dispatcher.UIThread.Post(Close);
+            else RestoreResults();
         }
+    }
+
+    private void RestoreResults()
+    {
+        // Only completed runs are kept. Restore both tabs after cancellation or a drive change.
+        _liveSamples.Clear();
+        _liveQuick.Clear();
+        _yMax = 100;
+        ClearStats();
+        if (_selectedDrive?.Curve is { } curve)
+            ApplyResults(curve);
+        if (_selectedDrive?.Quick is { } quick)
+        {
+            _liveQuick.AddRange(quick);
+            if (QuickOverview)
+            {
+                UpdateGauges(quick.Max(r => r.ReadMBps), quick.Max(r => r.WriteMBps));
+                GaugeHint.Text = "快速測試  ·  四個項目的最高讀取與寫入速度";
+            }
+        }
+        DisplayQuickRows();
+        ShowPage(_currentPage);
     }
 
     private static bool IsSystemVolume(string root)
@@ -450,51 +435,57 @@ public partial class MainWindow : Window
             string? sys = IoPath.GetPathRoot(Environment.SystemDirectory);
             return string.Equals(sys, root, StringComparison.OrdinalIgnoreCase);
         }
-        // macOS system volume is typically /
         string n = root.TrimEnd('/');
-        return n.Length == 0 || n == "/";
+        return n.Length == 0 || n == "/System/Volumes/Data";
     }
 
-    private void StopButton_Click(object? sender, RoutedEventArgs e)
+    private void StopButton_Click(object? sender, RoutedEventArgs e) => StopTest();
+
+    private void StopTest()
     {
         _cts?.Cancel();
-        _quickCts?.Cancel();
         SetStatus("取消中…", true);
         StopButton.IsEnabled = false;
     }
 
+    private bool ExportQuick => _currentPage == "Quick" || (_currentPage == "Overview" && QuickOverview);
+
     private async void ExportButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_lastResult is null && _quickResults is null) return;
-
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var drive = _selectedDrive;
+        if (drive == null || !ExportButton.IsEnabled) return;
+        bool quick = ExportQuick;
+        try
         {
-            Title = "匯出報告",
-            SuggestedFileName = $"SSDMark_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
-            FileTypeChoices =
-            [
-                new FilePickerFileType("文字檔") { Patterns = ["*.txt"] },
-                new FilePickerFileType("CSV") { Patterns = ["*.csv"] },
-            ]
-        });
-        if (file is null) return;
-
-        string path = file.Path.LocalPath;
-        bool csv = path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
-        string content;
-        if (_lastResult != null)
-            content = csv ? ToCsv(_lastResult) : ToReport(_lastResult);
-        else
-            content = ToQuickReport(_quickResults!);
-
-        await File.WriteAllTextAsync(path, content, Encoding.UTF8);
-        SetStatus("已匯出: " + IoPath.GetFileName(path), false);
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = quick ? "匯出快速測試" : "匯出傳輸曲線",
+                SuggestedFileName = $"SSDMark_{(quick ? "Quick" : "Curve")}_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("文字檔") { Patterns = ["*.txt"] },
+                    new FilePickerFileType("CSV") { Patterns = ["*.csv"] },
+                ]
+            });
+            if (file is null) return;
+            bool csv = file.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
+            var content = quick ? ToQuickReport(drive.Quick!, csv)
+                : csv ? ToCsv(drive.Curve!) : ToReport(drive.Curve!);
+            await File.WriteAllTextAsync(file.Path.LocalPath, content, Encoding.UTF8);
+            SetStatus("已匯出 " + file.Name, false);
+        }
+        catch (Exception ex)
+        {
+            await Dialogs.ShowErrorAsync(this, "SSDMark — 匯出失敗", ex.Message);
+        }
     }
 
     private void OnProgress(string stage, double percent, TransferSample? sample, double? accessMs, double? burst)
     {
+        var run = _cts;
         Dispatcher.UIThread.Post(() =>
         {
+            if (run == null || run != _cts || run.IsCancellationRequested) return;
             SetStatus(stage, true);
             ProgressBar.Value = percent;
 
@@ -517,7 +508,7 @@ public partial class MainWindow : Window
                 }
 
                 double localMax = _liveSamples.Max(s => Math.Max(s.ReadMBps, s.WriteMBps));
-                _yMax = Math.Max(50, localMax * 1.15);
+                _yMax = NiceScale(localMax);
                 DrawAllCharts();
 
                 var reads = _liveSamples.Where(s => s.ReadMBps > 0).Select(s => s.ReadMBps).ToList();
@@ -528,8 +519,10 @@ public partial class MainWindow : Window
                     AvgText.Text = reads.Average().ToString("F1");
                     MinReadText.Text = reads.Min().ToString("F0");
                     AvgReadText.Text = reads.Average().ToString("F0");
-                    UpdateGauges(reads.Max(),
-                        _liveSamples.Where(s => s.WriteMBps > 0).Select(s => s.WriteMBps).DefaultIfEmpty(0).Max());
+                    var writes = _liveSamples.Where(s => s.WriteMBps > 0).Select(s => s.WriteMBps).ToList();
+                    UpdateGauges(reads.Max(), writes.Count > 0 ? writes.Max() : 0);
+                    ReadAvgBadge.Text = $"平均：{reads.Average():F0} MB/s";
+                    if (writes.Count > 0) WriteAvgBadge.Text = $"平均：{writes.Average():F0} MB/s";
                 }
             }
 
@@ -552,8 +545,8 @@ public partial class MainWindow : Window
         _liveSamples.AddRange(r.Samples);
         double max = r.Samples.Count == 0 ? 100 :
             r.Samples.Max(s => Math.Max(s.ReadMBps, s.WriteMBps));
-        _yMax = Math.Max(50, max * 1.15);
-        DrawAllCharts();
+        _yMax = NiceScale(max);
+        GaugeHint.Text = $"傳輸曲線  ·  {FormatBytes(r.TestSizeBytes)}  ·  {r.Samples.Count} 個取樣點";
 
         if (r.Samples.Any(s => s.ReadMBps > 0))
         {
@@ -589,16 +582,14 @@ public partial class MainWindow : Window
     private void UpdateGauges(double maxRead, double maxWrite)
     {
         double scale = NiceScale(Math.Max(maxRead, maxWrite));
-        if (maxRead > 0) ReadGauge.SetValue(maxRead, scale);
-        if (maxWrite > 0) WriteGauge.SetValue(maxWrite, scale);
-        if (maxRead > 0 || maxWrite > 0)
-            GaugeHint.Text = "來源：最近一次測試的峰值讀寫速度";
+        ReadGauge.SetValue(maxRead, scale);
+        WriteGauge.SetValue(maxWrite, scale);
     }
 
     private static double NiceScale(double peak)
     {
         if (peak <= 0) return 8000;
-        double[] steps = [500, 1000, 2000, 4000, 5000, 6000, 8000, 10000, 12000, 14000];
+        double[] steps = [20, 50, 100, 200, 500, 1000, 2000, 4000, 5000, 6000, 8000, 10000, 12000, 14000];
         double need = peak * 1.1;
         foreach (var s in steps)
             if (s >= need) return s;
@@ -613,56 +604,83 @@ public partial class MainWindow : Window
         WriteAvgBadge.Text = "平均：— MB/s";
         ReadGauge.Clear();
         WriteGauge.Clear();
-        GaugeHint.Text = "快速測試可查看峰值，傳輸曲線測試可查看速度變化。";
+        GaugeHint.Text = "讀寫效能";
     }
 
     private void DrawAllCharts()
     {
-        DrawCombinedChart(ChartCanvas);
-        DrawSeriesOnly(ReadChartCanvas, s => s.ReadMBps,
-            (IBrush)this.FindResource("ReadLine")!, (IBrush)this.FindResource("ReadFill")!, true);
-        DrawSeriesOnly(WriteChartCanvas, s => s.WriteMBps,
-            (IBrush)this.FindResource("WriteLine")!, (IBrush)this.FindResource("WriteFill")!, true);
+        if (PageBenchmark.IsVisible)
+        {
+            CurveEmpty.IsVisible = _liveSamples.Count == 0;
+            DrawChart(ChartCanvas, read: true, write: true);
+        }
+        if (_currentPage != "Overview" || QuickOverview) return;
+
+        ReadEmpty.IsVisible = _liveSamples.Count == 0;
+        ReadEmpty.Text = "執行傳輸曲線測試後，這裡會顯示讀取速度。";
+        WriteEmpty.IsVisible = !_liveSamples.Any(s => s.WriteMBps > 0);
+        WriteEmpty.Text = _cts == null && _selectedDrive?.Curve is { MeasuredWrite: false }
+            ? "本次未測量寫入速度。下次可在設定勾選「包含寫入曲線」。"
+            : WriteCheck.IsChecked == true ? "等待寫入取樣" : "在測試設定勾選「包含寫入曲線」即可測量。";
+        DrawChart(ReadChartCanvas, read: true, write: false);
+        DrawChart(WriteChartCanvas, read: false, write: true);
     }
 
-    private void DrawCombinedChart(Canvas canvas)
+    private void DrawChart(Canvas canvas, bool read, bool write)
     {
         canvas.Children.Clear();
-        double w = canvas.Bounds.Width;
-        double h = canvas.Bounds.Height;
-        if (w < 10 || h < 10) return;
+        double w = canvas.Bounds.Width, h = canvas.Bounds.Height;
+        if (w < 10 || h < 10 || _liveSamples.Count == 0) return;
+        bool hasWrite = write && _liveSamples.Any(s => s.WriteMBps > 0);
+        if (!read && !hasWrite) return;
 
         DrawGrid(canvas, w, h, _yMax);
-        if (_liveSamples.Count == 0) return;
-        var ordered = _liveSamples.OrderBy(s => s.Position).ToList();
-
-        DrawPolyline(canvas, ordered, s => s.ReadMBps, w, h, _yMax,
-            (IBrush)this.FindResource("ReadLine")!, (IBrush)this.FindResource("ReadFill")!, true);
-
-        if (ordered.Any(s => s.WriteMBps > 0))
-            DrawPolyline(canvas, ordered, s => s.WriteMBps, w, h, _yMax,
-                (IBrush)this.FindResource("WriteLine")!, null, false);
+        if (read)
+            DrawPolyline(canvas, _liveSamples, s => s.ReadMBps, w, h, _yMax,
+                (IBrush)this.FindResource("ReadLine")!, (IBrush)this.FindResource("ReadFill")!);
+        if (hasWrite)
+            DrawPolyline(canvas, _liveSamples, s => s.WriteMBps, w, h, _yMax,
+                (IBrush)this.FindResource("WriteLine")!, read ? null : (IBrush)this.FindResource("WriteFill")!);
     }
 
-    private void DrawSeriesOnly(Canvas canvas, Func<TransferSample, double> getter,
-        IBrush line, IBrush? fill, bool doFill)
+    private void ResetCursor()
     {
-        canvas.Children.Clear();
-        double w = canvas.Bounds.Width;
-        double h = canvas.Bounds.Height;
-        if (w < 10 || h < 10) return;
+        CursorLine.IsVisible = false;
+        SampleLabel.Text = _liveSamples.Count == 0 ? "測試範圍位置" : "移動游標查看取樣點";
+    }
 
-        double yMax = Math.Max(_yMax, 1);
-        DrawGrid(canvas, w, h, yMax);
-        if (_liveSamples.Count == 0) return;
-        var ordered = _liveSamples.OrderBy(s => s.Position).ToList();
-        DrawPolyline(canvas, ordered, getter, w, h, yMax, line, fill, doFill);
+    private void ChartPointerExited(object? sender, Avalonia.Input.PointerEventArgs e) => ResetCursor();
+
+    private void ChartPointerMoved(object? sender, Avalonia.Input.PointerEventArgs e)
+    {
+        if (_liveSamples.Count == 0 || ChartCanvas.Bounds.Width <= 0) return;
+        double width = ChartCanvas.Bounds.Width;
+        double position = e.GetPosition(ChartCanvas).X / width;
+        var sample = _liveSamples.MinBy(s => Math.Abs(s.Position - position))!;
+        CursorLine.Margin = new Thickness(width * sample.Position, 0, 0, 0);
+        CursorLine.IsVisible = true;
+        SampleLabel.Text = $"位置 {sample.Position * 100:F1}%    讀取 {sample.ReadMBps:N1} MB/s" +
+            (sample.WriteMBps > 0 ? $"    寫入 {sample.WriteMBps:N1} MB/s" : "");
     }
 
     private void DrawGrid(Canvas canvas, double w, double h, double yMax)
     {
         var gridBrush = (IBrush)this.FindResource("GridLine")!;
         var labelBrush = (IBrush)this.FindResource("MutedDim")!;
+        if (canvas != ChartCanvas)
+        {
+            for (int i = 0; i <= 4; i++)
+            {
+                var label = new TextBlock
+                {
+                    Text = $"{25 * i}%", Foreground = labelBrush, FontSize = 10,
+                    Width = 36, TextAlignment = TextAlignment.Center
+                };
+                Canvas.SetLeft(label, w * i / 4 - 18);
+                Canvas.SetTop(label, h + 6);
+                canvas.Children.Add(label);
+            }
+        }
         int gridLines = 4;
         for (int i = 0; i <= gridLines; i++)
         {
@@ -692,13 +710,13 @@ public partial class MainWindow : Window
         List<TransferSample> ordered,
         Func<TransferSample, double> getter,
         double w, double h, double yMax,
-        IBrush lineBrush, IBrush? fillBrush, bool fill)
+        IBrush lineBrush, IBrush? fillBrush)
     {
         var pts = new List<Point>();
         foreach (var s in ordered)
         {
             double v = getter(s);
-            if (v <= 0 && !fill) continue;
+            if (v <= 0) continue;
             double x = s.Position * w;
             double y = h - (v / yMax) * h;
             y = Math.Clamp(y, 0, h);
@@ -706,7 +724,7 @@ public partial class MainWindow : Window
         }
         if (pts.Count < 2) return;
 
-        if (fill && fillBrush != null)
+        if (fillBrush != null)
         {
             var area = new List<Point>(pts)
             {
@@ -732,169 +750,71 @@ public partial class MainWindow : Window
 
     private void InitQuickRows()
     {
-        var rows = new[]
+        int index = 0;
+        foreach (var row in QuickTestRows.Children.OfType<TestRowControl>())
         {
-            (Row_Seq1M_Q8T1, "SEQ1M Q8T1", "Sequential 1M · Q8 · T1"),
-            (Row_Seq1M_Q1T1, "SEQ1M Q1T1", "Sequential 1M · Q1 · T1"),
-            (Row_Rnd4K_Q32T16, "RND4K Q32T16", "Random 4K · Q32 · T16"),
-            (Row_Rnd4K_Q1T1, "RND4K Q1T1", "Random 4K · Q1 · T1"),
-        };
-        for (int i = 0; i < rows.Length; i++)
-        {
-            var (ctrl, name, hint) = rows[i];
-            ctrl.TestName = name;
-            ctrl.Hint = hint;
-            ctrl.SetAlternate(i % 2 == 1);
-            ctrl.Clear();
+            var profile = QuickTestEngine.Profiles[index];
+            row.Configure(profile.Name, profile.Hint, index % 2 == 1);
+            index++;
         }
     }
 
-    private TestRowControl RowForIndex(int i) => i switch
+    private void OnQuickProgress(string stage, double percent, QuickResult? result)
     {
-        0 => Row_Seq1M_Q8T1,
-        1 => Row_Seq1M_Q1T1,
-        2 => Row_Rnd4K_Q32T16,
-        _ => Row_Rnd4K_Q1T1
-    };
-
-    private async void StartQuickButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_selectedDrive is null)
-        {
-            await Dialogs.ShowInfoAsync(this, "SSDMark", "請先選擇要測試的磁碟區。");
-            return;
-        }
-
-        for (int i = 0; i < 4; i++) RowForIndex(i).Clear();
-        ShowPage("Quick");
-
-        var config = new BenchmarkConfig
-        {
-            DriveRoot = _selectedDrive.Root,
-            TestSizeBytes = 512L * 1024 * 1024,
-            BlockSize = 65536,
-            DirectIo = DirectIoCheck.IsChecked == true,
-        };
-
-        SetRunning(true);
-        _quickCts = new CancellationTokenSource();
-        SetStatus("快速測試 開始…", true);
-        ProgressBar.Value = 0;
-
-        try
-        {
-            var results = await _quickEngine.RunAsync(config, _quickCts.Token);
-            _quickResults = results;
-
-            double maxMBps = results.Count > 0
-                ? results.Max(r => Math.Max(r.ReadMBps, r.WriteMBps))
-                : 100;
-
-            for (int i = 0; i < results.Count; i++)
-            {
-                var r = results[i];
-                var row = RowForIndex(i);
-                row.SetValues(r.ReadMBps, r.WriteMBps,
-                    r.ReadIops, r.WriteIops,
-                    r.ReadLatencyUs, r.WriteLatencyUs,
-                    maxMBps, _currentUnit);
-            }
-
-            var peak = results.FirstOrDefault(r => r.Name.StartsWith("SEQ1M Q8", StringComparison.OrdinalIgnoreCase))
-                       ?? results.OrderByDescending(r => Math.Max(r.ReadMBps, r.WriteMBps)).FirstOrDefault();
-            if (peak != null)
-                UpdateGauges(peak.ReadMBps, peak.WriteMBps);
-
-            ExportButton.IsEnabled = true;
-            SetStatus("快速測試 完成", false);
-            ShowPage("Overview");
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus("已取消", false);
-        }
-        catch (Exception ex)
-        {
-            SetStatus("失敗", false);
-            await Dialogs.ShowErrorAsync(this, "SSDMark — 快速測試 錯誤", ex.Message);
-        }
-        finally
-        {
-            SetRunning(false);
-            _quickCts?.Dispose();
-            _quickCts = null;
-        }
-    }
-
-    private void OnQuickProgress(string stage, double percent, QuickTestEngine.QuickTestResult? r)
-    {
+        var run = _cts;
         Dispatcher.UIThread.Post(() =>
         {
+            if (run == null || run != _cts || run.IsCancellationRequested) return;
             SetStatus(stage, true);
             ProgressBar.Value = percent;
-
-            if (r != null)
-            {
-                for (int i = 0; i < 4; i++)
-                {
-                    var row = RowForIndex(i);
-                    if (row.TestName == r.Name)
-                    {
-                        double maxSoFar = Math.Max(r.ReadMBps, r.WriteMBps);
-                        row.SetValues(r.ReadMBps, r.WriteMBps,
-                            r.ReadIops, r.WriteIops,
-                            r.ReadLatencyUs, r.WriteLatencyUs,
-                            Math.Max(maxSoFar, 100), _currentUnit);
-
-                        if (r.Name.StartsWith("SEQ1M Q8", StringComparison.OrdinalIgnoreCase))
-                            UpdateGauges(r.ReadMBps, r.WriteMBps);
-                        break;
-                    }
-                }
-            }
+            if (result == null) return;
+            _liveQuick.Add(result);
+            DisplayQuickRows();
+            UpdateGauges(_liveQuick.Max(r => r.ReadMBps), _liveQuick.Max(r => r.WriteMBps));
         });
     }
 
     private void UnitRadio_Changed(object? sender, RoutedEventArgs e)
     {
-        if (UnitGBps == null) return;
-        _currentUnit = UnitGBps.IsChecked == true ? TestRowControl.DisplayUnit.GBps
-                     : UnitIOPS.IsChecked == true ? TestRowControl.DisplayUnit.IOPS
-                     : UnitUs.IsChecked == true ? TestRowControl.DisplayUnit.Us
-                     : TestRowControl.DisplayUnit.MBps;
-
-        if (_quickResults == null) return;
-        double maxMBps = _quickResults.Count > 0
-            ? _quickResults.Max(r => Math.Max(r.ReadMBps, r.WriteMBps))
-            : 100;
-        for (int i = 0; i < _quickResults.Count; i++)
-            RowForIndex(i).ApplyUnit(_currentUnit, maxMBps);
+        // Checked fires before the previously selected option is cleared.
+        _unit = sender == UnitGBps ? TestRowControl.DisplayUnit.GBps
+              : sender == UnitIOPS ? TestRowControl.DisplayUnit.IOPS
+              : sender == UnitUs ? TestRowControl.DisplayUnit.Us
+              : TestRowControl.DisplayUnit.MBps;
+        if (UnitHint != null) DisplayQuickRows();
     }
 
-    private void SetRunning(bool running)
+    private void DisplayQuickRows()
     {
-        StartButton.IsEnabled = !running;
-        StartQuickButton.IsEnabled = !running;
-        StopButton.IsEnabled = running;
-        RefreshButton.IsEnabled = !running;
-        SizeCombo.IsEnabled = !running;
-        BlockCombo.IsEnabled = !running;
-        SampleCombo.IsEnabled = !running;
-        DirectIoCheck.IsEnabled = !running;
-        WriteCheck.IsEnabled = !running;
-        foreach (var btn in _driveButtons.Keys)
-            btn.IsEnabled = !running;
-        if (running) ExportButton.IsEnabled = false;
+        UnitHint.Text = _unit == TestRowControl.DisplayUnit.Us ? "延遲越低越好" : "數值越高越好";
+        foreach (var row in QuickTestRows.Children.OfType<TestRowControl>())
+            row.Display(_liveQuick, _unit);
+    }
+
+    private void UpdateActions()
+    {
+        bool running = _cts != null;
+        bool idle = !running && !_loading;
+        StartButton.IsEnabled = StartQuickButton.IsEnabled = idle && _selectedDrive != null;
+        StopButton.IsVisible = running;
+        StopButton.IsEnabled = _cts?.IsCancellationRequested == false;
+        RefreshButton.IsEnabled = DriveListPanel.IsEnabled = idle;
+        PageSettings.IsEnabled = !running;
+        ExportButton.IsEnabled = idle && _currentPage != "Settings" &&
+            (ExportQuick ? _selectedDrive?.Quick != null : _selectedDrive?.Curve != null);
+        ExportButton.Content = ExportButton.IsEnabled
+            ? ExportQuick ? "匯出快速測試" : "匯出傳輸曲線"
+            : "匯出報告";
     }
 
     private void SetStatus(string text, bool active)
     {
         StatusText.Text = text;
-        SidebarStatus.Text = active ? "測試中…" : (text.Length > 24 ? text[..24] + "…" : text);
-        SidebarHint.Text = active ? "請稍候" : "選擇磁碟區開始測試";
-        StatusDot.Fill = active
-            ? new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B))
-            : new SolidColorBrush(Color.FromRgb(0xFF, 0xB6, 0x6C));
+        ToolTip.SetTip(StatusText, text);
+        SidebarStatus.Text = active ? "測試中" : _loading ? "搜尋中" : _selectedDrive == null ? "未連接" : "就緒";
+        SidebarHint.Text = _selectedDrive?.Label ?? "請連接磁碟";
+        StatusDot.Fill = (IBrush)this.FindResource(active || _loading ? "WarnColor" :
+            _selectedDrive == null ? "Muted" : "Accent")!;
     }
 
     private static int TagInt(ComboBox box, int fallback)
@@ -950,44 +870,66 @@ public partial class MainWindow : Window
         sb.AppendLine();
         sb.AppendLine("Position%,Read_MBps,Write_MBps");
         foreach (var s in r.Samples)
-            sb.AppendLine($"{s.Position * 100:F2},{s.ReadMBps:F2},{s.WriteMBps:F2}");
+        {
+            double? write = r.MeasuredWrite ? s.WriteMBps : null;
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{s.Position * 100:F2},{s.ReadMBps:F2},{write:F2}");
+        }
         return sb.ToString();
     }
 
-    private static string ToCsv(BenchmarkResult r)
+    internal static string ToCsv(BenchmarkResult r)
     {
         var sb = new StringBuilder();
         sb.AppendLine("PositionPct,Read_MBps,Write_MBps");
         foreach (var s in r.Samples)
-            sb.AppendLine($"{s.Position * 100:F4},{s.ReadMBps:F2},{s.WriteMBps:F2}");
+        {
+            double? write = r.MeasuredWrite ? s.WriteMBps : null;
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{s.Position * 100:F4},{s.ReadMBps:F2},{write:F2}");
+        }
         sb.AppendLine();
-        sb.AppendLine($"MinRead,{r.MinReadMBps:F2}");
-        sb.AppendLine($"MaxRead,{r.MaxReadMBps:F2}");
-        sb.AppendLine($"AvgRead,{r.AvgReadMBps:F2}");
-        sb.AppendLine($"AccessTimeMs,{r.AccessTimeMs:F3}");
-        sb.AppendLine($"BurstMBps,{r.BurstMBps:F2}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"MinRead,{r.MinReadMBps:F2}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"MaxRead,{r.MaxReadMBps:F2}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"AvgRead,{r.AvgReadMBps:F2}");
+        if (r.MeasuredWrite)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"MinWrite,{r.MinWriteMBps:F2}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"MaxWrite,{r.MaxWriteMBps:F2}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"AvgWrite,{r.AvgWriteMBps:F2}");
+        }
+        sb.AppendLine(CultureInfo.InvariantCulture, $"AccessTimeMs,{r.AccessTimeMs:F3}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"BurstMBps,{r.BurstMBps:F2}");
         return sb.ToString();
     }
 
-    private static string ToQuickReport(List<QuickTestEngine.QuickTestResult> results)
+    internal static string ToQuickReport(List<QuickResult> results, bool csv)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("SSDMark — Quick Test Report");
-        sb.AppendLine("=================================");
-        sb.AppendLine($"Date: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine();
-        sb.AppendLine("Test,Read_MBps,Write_MBps,Read_IOPS,Write_IOPS");
+        if (!csv)
+        {
+            sb.AppendLine("SSDMark — Quick Test Report");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Date: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine();
+        }
+        sb.AppendLine("Test,Read_MBps,Write_MBps,Read_IOPS,Write_IOPS,Read_us,Write_us");
         foreach (var r in results)
-            sb.AppendLine($"{r.Name},{r.ReadMBps:F2},{r.WriteMBps:F2},{r.ReadIops:F0},{r.WriteIops:F0}");
+            sb.AppendLine(CultureInfo.InvariantCulture,
+                $"{r.Name},{r.ReadMBps:F2},{r.WriteMBps:F2},{r.ReadIops:F0},{r.WriteIops:F0},{r.ReadLatencyUs:F2},{r.WriteLatencyUs:F2}");
         return sb.ToString();
     }
 
-    private sealed class DriveItem
+    private sealed class DriveItem(DriveDetails details)
     {
-        public string Root { get; init; } = "";
-        public string Display { get; init; } = "";
-        public string ShortLabel { get; init; } = "";
-        public DriveInfo Info { get; init; } = null!;
-        public override string ToString() => Display;
+        public DriveDetails Details { get; set; } = details;
+        public string Root => Details.Root;
+        public string Label => string.IsNullOrWhiteSpace(Details.VolumeLabel) ? FriendlyLabelFromRoot(Root) : Details.VolumeLabel;
+        public BenchmarkResult? Curve { get; set; }
+        public List<QuickResult>? Quick { get; set; }
+        public bool QuickLatest { get; set; }
+        public bool HasResults => Curve != null || Quick != null;
+
+        public bool Matches(DriveDetails other) =>
+            RootsEqual(Root, other.Root) && Details.TotalSize == other.TotalSize &&
+            Details.Serial == other.Serial && Details.Model == other.Model &&
+            Details.VolumeLabel == other.VolumeLabel && Details.DriveFormat == other.DriveFormat;
     }
 }

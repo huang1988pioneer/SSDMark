@@ -21,7 +21,6 @@ internal static class NativeIO
     public const uint FileShareWrite = 0x00000002;
     public const uint FileShareNone = 0;
 
-    public const uint CreateAlways = 2;
     public const uint OpenExisting = 3;
 
     public const uint FileAttributeNormal = 0x00000080;
@@ -41,13 +40,13 @@ internal static class NativeIO
         IntPtr lpSecurityAttributes, uint dwCreationDisposition,
         uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll", EntryPoint = "ReadFile", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReadFileWin(
         SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToRead,
         out uint lpNumberOfBytesRead, IntPtr lpOverlapped);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll", EntryPoint = "WriteFile", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WriteFileWin(
         SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToWrite,
@@ -58,11 +57,11 @@ internal static class NativeIO
     private static extern bool SetFilePointerEx(
         SafeFileHandle hFile, long liDistanceToMove, out long lpNewFilePointer, uint dwMoveMethod);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll", EntryPoint = "SetEndOfFile", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetEndOfFileWin(SafeFileHandle hFile);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll", EntryPoint = "FlushFileBuffers", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool FlushFileBuffersWin(SafeFileHandle hFile);
 

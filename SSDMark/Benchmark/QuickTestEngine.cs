@@ -23,6 +23,15 @@ public sealed class QuickTestEngine
         public double WriteLatencyUs { get; set; }
     }
 
+    // Keep the existing profile IDs for reports. These are synchronous batches.
+    internal static readonly (string Name, string Hint, int BlockSize, int BatchSize, bool Random)[] Profiles =
+    [
+        ("SEQ1M Q8T1", "循序 · 每批 8 次", 1024 * 1024, 8, false),
+        ("SEQ1M Q1T1", "循序 · 每批 1 次", 1024 * 1024, 1, false),
+        ("RND4K Q32T16", "隨機 · 每批 32 次", 4096, 32, true),
+        ("RND4K Q1T1", "隨機 · 每批 1 次", 4096, 1, true)
+    ];
+
     public event Action<string, double, QuickTestResult?>? ProgressChanged;
 
     private CancellationToken _ct;
@@ -36,7 +45,7 @@ public sealed class QuickTestEngine
 
         string volumeRoot = TestPathHelper.NormalizeRoot(config.DriveRoot);
         config.DriveRoot = volumeRoot;
-        string path = TestPathHelper.GetTestFilePath(volumeRoot, "SSDMark_Quick_Test.tmp");
+        string? path = null;
         long fileSize = Math.Min(512L * 1024 * 1024, config.TestSizeBytes);
         bool winDirect = config.DirectIo && NativeIO.SupportsWin32Unbuffered;
 
@@ -53,9 +62,7 @@ public sealed class QuickTestEngine
 
         try
         {
-            if (!TestPathHelper.IsPathOnVolume(path, volumeRoot))
-                throw new IOException(
-                    $"測試檔不在選定磁碟上。\n選定：{volumeRoot}\n檔案：{path}");
+            _ct.ThrowIfCancellationRequested();
 
             var di = new DriveInfo(volumeRoot);
             if (!di.IsReady)
@@ -64,31 +71,24 @@ public sealed class QuickTestEngine
                 throw new IOException(
                     $"磁碟空間不足，需約 {fileSize / (1024 * 1024) + 64} MB。");
 
-            Report($"Quick Test — 測試位置：{path}", 1, null);
-            Report("Quick Test — 準備測試檔…", 2, null);
+            path = TestPathHelper.ReserveTestFile(volumeRoot);
+            Report($"測試位置：{path}", 1, null);
+            Report("準備快速測試檔…", 2, null);
             await Task.Run(() => CreateFile(path, fileSize, 1024 * 1024, align, winDirect, config.DirectIo), _ct);
 
-            var tests = new[]
+            for (int t = 0; t < Profiles.Length; t++)
             {
-                ("SEQ1M Q8T1",   "Sequential 1M · Q8 · T1", 1024 * 1024, 8,  false),
-                ("SEQ1M Q1T1",   "Sequential 1M · Q1 · T1", 1024 * 1024, 1,  false),
-                ("RND4K Q32T16", "Random 4K · Q32 · T16",   4096,        32, true),
-                ("RND4K Q1T1",   "Random 4K · Q1 · T1",     4096,        1,  true),
-            };
-
-            for (int t = 0; t < tests.Length; t++)
-            {
-                var (name, hint, blockSize, queueDepth, isRandom) = tests[t];
+                var (name, hint, blockSize, batchSize, isRandom) = Profiles[t];
                 double baseProgress = 5 + t * 23.0;
 
-                Report($"{name} Read…", baseProgress + 2, null);
+                Report($"{name} 讀取中…", baseProgress + 2, null);
                 var (readMB, readIOPS, readLatUs) = await Task.Run(
-                    () => MeasureOne(path, fileSize, blockSize, align, queueDepth, isRandom,
+                    () => MeasureOne(path, fileSize, blockSize, align, batchSize, isRandom,
                         write: false, winDirect, config.DirectIo), _ct);
 
-                Report($"{name} Write…", baseProgress + 13, null);
+                Report($"{name} 寫入中…", baseProgress + 13, null);
                 var (writeMB, writeIOPS, writeLatUs) = await Task.Run(
-                    () => MeasureOne(path, fileSize, blockSize, align, queueDepth, isRandom,
+                    () => MeasureOne(path, fileSize, blockSize, align, batchSize, isRandom,
                         write: true, winDirect, config.DirectIo), _ct);
 
                 var r = new QuickTestResult
@@ -106,12 +106,11 @@ public sealed class QuickTestEngine
                 Report($"{name} 完成", baseProgress + 22, r);
             }
 
-            Report("Quick Test 完成", 100, null);
+            Report("快速測試完成", 100, null);
         }
-        catch (OperationCanceledException) { throw; }
         finally
         {
-            TryDelete(path);
+            if (path != null) TryDelete(path);
         }
 
         return results;
@@ -119,13 +118,13 @@ public sealed class QuickTestEngine
 
     private (double mbps, double iops, double latUs) MeasureOne(
         string path, long fileSize, int blockSize, int align,
-        int queueDepth, bool random, bool write, bool winDirect, bool disableCache)
+        int batchSize, bool random, bool write, bool winDirect, bool disableCache)
     {
         _ct.ThrowIfCancellationRequested();
 
         long blockCount = Math.Max(1, fileSize / blockSize);
         double targetSec = 2.0;
-        int warmBlocks = Math.Min(queueDepth * 4, (int)Math.Min(blockCount, 64));
+        int warmBlocks = Math.Min(batchSize * 4, (int)Math.Min(blockCount, 64));
 
         long totalBytes = 0;
         long totalOps = 0;
@@ -161,7 +160,7 @@ public sealed class QuickTestEngine
             {
                 _ct.ThrowIfCancellationRequested();
                 var opSw = Stopwatch.StartNew();
-                for (int q = 0; q < queueDepth && sw.Elapsed.TotalSeconds < targetSec + 0.5; q++)
+                for (int q = 0; q < batchSize && sw.Elapsed.TotalSeconds < targetSec + 0.5; q++)
                 {
                     long off;
                     if (random)
@@ -180,7 +179,7 @@ public sealed class QuickTestEngine
                 }
                 opSw.Stop();
                 totalMs += opSw.Elapsed.TotalMilliseconds;
-                if (write && totalOps % Math.Max(1, queueDepth * 8) == 0)
+                if (write && totalOps % Math.Max(1, batchSize * 8) == 0)
                     NativeIO.FlushFileBuffers(handle);
             }
             if (write) NativeIO.FlushFileBuffers(handle);
@@ -201,7 +200,7 @@ public sealed class QuickTestEngine
                 off = Math.Min(off, fileSize - blockSize);
                 fs.Seek(off, SeekOrigin.Begin);
                 if (write) fs.Write(buf, 0, blockSize);
-                else fs.Read(buf, 0, blockSize);
+                else fs.ReadExactly(buf, 0, blockSize);
             }
             if (write) fs.Flush(true);
 
@@ -211,7 +210,7 @@ public sealed class QuickTestEngine
             {
                 _ct.ThrowIfCancellationRequested();
                 var opSw = Stopwatch.StartNew();
-                for (int q = 0; q < queueDepth && sw.Elapsed.TotalSeconds < targetSec + 0.5; q++)
+                for (int q = 0; q < batchSize && sw.Elapsed.TotalSeconds < targetSec + 0.5; q++)
                 {
                     long off;
                     if (random)
@@ -224,10 +223,9 @@ public sealed class QuickTestEngine
                     }
                     off = Math.Clamp(off, 0, fileSize - blockSize);
                     fs.Seek(off, SeekOrigin.Begin);
-                    int done;
-                    if (write) { fs.Write(buf, 0, blockSize); done = blockSize; }
-                    else { done = fs.Read(buf, 0, blockSize); }
-                    totalBytes += done;
+                    if (write) fs.Write(buf, 0, blockSize);
+                    else fs.ReadExactly(buf, 0, blockSize);
+                    totalBytes += blockSize;
                     totalOps++;
                 }
                 opSw.Stop();
@@ -287,54 +285,44 @@ public sealed class QuickTestEngine
         return w;
     }
 
-    private static void CreateFile(string path, long size, int blockSize, int align, bool winDirect, bool disableCache)
+    private void CreateFile(string path, long size, int blockSize, int align, bool winDirect, bool disableCache)
     {
-        TryDelete(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
         int ioBlock = NativeIO.AlignUp(Math.Max(blockSize, align), align);
         size = NativeIO.AlignUp(size, align);
 
         if (winDirect)
         {
-            try
+            using var handle = NativeIO.OpenUnbuffered(
+                path, NativeIO.GenericReadWrite, NativeIO.OpenExisting, NativeIO.FileFlagSequentialScan);
+            NativeIO.Seek(handle, size);
+            if (!NativeIO.SetEndOfFile(handle))
             {
-                using var handle = NativeIO.OpenUnbuffered(
-                    path, NativeIO.GenericReadWrite, NativeIO.CreateAlways, NativeIO.FileFlagSequentialScan);
-                NativeIO.Seek(handle, size);
-                if (!NativeIO.SetEndOfFile(handle))
+                int err = Marshal.GetLastWin32Error();
+                throw new IOException(FormatWin32("設定測試檔大小", path, err), err);
+            }
+            NativeIO.Seek(handle, 0);
+            using var buf = new AlignedBuffer(ioBlock, align);
+            buf.FillRandom(new Random(7));
+            long rem = size;
+            while (rem > 0)
+            {
+                _ct.ThrowIfCancellationRequested();
+                int n = (int)Math.Min(ioBlock, rem);
+                if (n % align != 0) n = n / align * align;
+                if (n == 0) break;
+                if (!NativeIO.WriteFile(handle, buf.Pointer, (uint)n, out uint w, IntPtr.Zero) || w == 0)
                 {
                     int err = Marshal.GetLastWin32Error();
-                    throw new IOException(FormatWin32("設定測試檔大小", path, err), err);
+                    throw new IOException(FormatWin32("寫入測試檔", path, err), err);
                 }
-                NativeIO.Seek(handle, 0);
-                using var buf = new AlignedBuffer(ioBlock, align);
-                buf.FillRandom(new Random(7));
-                long rem = size;
-                while (rem > 0)
-                {
-                    int n = (int)Math.Min(ioBlock, rem);
-                    if (n % align != 0) n = n / align * align;
-                    if (n == 0) break;
-                    if (!NativeIO.WriteFile(handle, buf.Pointer, (uint)n, out uint w, IntPtr.Zero) || w == 0)
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        throw new IOException(FormatWin32("寫入測試檔", path, err), err);
-                    }
-                    rem -= w;
-                }
-                NativeIO.FlushFileBuffers(handle);
+                rem -= w;
             }
-            catch (IOException)
-            {
-                TryDelete(path);
-                throw;
-            }
+            NativeIO.FlushFileBuffers(handle);
         }
         else
         {
             using var fs = NativeIO.OpenBuffered(
-                path, FileMode.Create, FileAccess.Write, FileShare.None,
+                path, FileMode.Open, FileAccess.Write, FileShare.None,
                 ioBlock, sequential: true, writeThrough: true, disableCache: disableCache);
             fs.SetLength(size);
             byte[] buf = new byte[ioBlock];
@@ -342,6 +330,7 @@ public sealed class QuickTestEngine
             long rem = size;
             while (rem > 0)
             {
+                _ct.ThrowIfCancellationRequested();
                 int n = (int)Math.Min(ioBlock, rem);
                 fs.Write(buf, 0, n);
                 rem -= n;

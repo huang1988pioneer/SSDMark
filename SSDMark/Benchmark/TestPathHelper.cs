@@ -11,16 +11,21 @@ internal static class TestPathHelper
     {
         string root = NormalizeRoot(driveRoot);
 
+        if (!Directory.Exists(root))
+            throw new IOException($"找不到所選磁碟區，請重新整理後再試：{root}");
+
         // Prefer a dedicated folder on the selected volume
         string appDir = Path.Combine(root, "SSDMark");
         if (TryEnsureWritable(appDir) && IsPathOnVolume(appDir, root))
             return appDir;
 
         // Volume root itself (some ExFAT mounts disallow certain folder patterns)
-        string rootDir = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (string.IsNullOrEmpty(rootDir)) rootDir = "/";
-        if (TryEnsureWritable(rootDir) && IsPathOnVolume(rootDir, root))
-            return rootDir;
+        if (TryEnsureWritable(root))
+            return root;
+
+        // A custom mount must never fall back to a folder on the system disk.
+        if (!OperatingSystem.IsWindows() && root != "/")
+            throw new IOException($"無法在選定磁碟區寫入測試檔：{root}");
 
         // Only fall back to temp/profile when they truly live on the same volume
         // (never use system temp for /Volumes/external — that was the adata bug)
@@ -53,9 +58,9 @@ internal static class TestPathHelper
             "請確認磁碟已掛載、可寫入，且有足夠空間。");
     }
 
-    public static string GetTestFilePath(string driveRoot, string fileName)
+    public static string ReserveTestFile(string driveRoot)
     {
-        string path = Path.Combine(GetTestDirectory(driveRoot), fileName);
+        string path = Path.Combine(GetTestDirectory(driveRoot), $"SSDMark_{Guid.NewGuid():N}_Test.tmp");
         string root = NormalizeRoot(driveRoot);
         if (!IsPathOnVolume(path, root))
         {
@@ -64,6 +69,8 @@ internal static class TestPathHelper
                 $"選定：{root}\n實際：{path}\n" +
                 "（若出現此錯誤，表示路徑解析有誤，請回報。）");
         }
+        // Only the caller that successfully reserved a fresh path may clean it up.
+        using var reservation = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         return path;
     }
 
@@ -184,12 +191,8 @@ internal static class TestPathHelper
         try
         {
             if (string.IsNullOrWhiteSpace(directory)) return false;
-            // Root "/" on macOS is often read-only (sealed) — fail fast
-            if (directory is "/" or "\\")
-            {
-                // Still try a subfolder probe is handled by callers via /SSDMark
-            }
-
+            if (Directory.Exists(directory) && new DirectoryInfo(directory).LinkTarget != null)
+                return false;
             Directory.CreateDirectory(directory);
             string probe = Path.Combine(directory, $".ssdmark_write_{Guid.NewGuid():N}.tmp");
             File.WriteAllBytes(probe, [0x53]);

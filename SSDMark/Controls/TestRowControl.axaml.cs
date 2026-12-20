@@ -1,108 +1,57 @@
 using Avalonia.Controls;
 using Avalonia.Media;
+using QuickResult = SSDMark.Benchmark.QuickTestEngine.QuickTestResult;
 
 namespace SSDMark.Controls;
 
 public partial class TestRowControl : UserControl
 {
-    private double _readMBps;
-    private double _writeMBps;
-    private double _scaleMax = 1;
-    private DisplayUnit _unit = DisplayUnit.MBps;
-
-    private static readonly IBrush AltBg = new SolidColorBrush(Color.FromRgb(0x19, 0x1D, 0x22));
-    private static readonly IBrush ClearBg = Brushes.Transparent;
-
     public enum DisplayUnit { MBps, GBps, IOPS, Us }
 
-    public string TestName
+    public TestRowControl() => InitializeComponent();
+
+    public void Configure(string name, string hint, bool alternate)
     {
-        get => NameText.Text ?? "";
-        set => NameText.Text = value;
+        NameText.Text = name;
+        HintText.Text = hint;
+        RootBorder.Background = alternate ? new SolidColorBrush(Color.Parse("#191D22")) : Brushes.Transparent;
     }
 
-    public string Hint
+    private static (double Read, double Write) Values(QuickResult r, DisplayUnit unit) => unit switch
     {
-        get => HintText.Text ?? "";
-        set => HintText.Text = value;
-    }
+        DisplayUnit.GBps => (r.ReadMBps / 1024, r.WriteMBps / 1024),
+        DisplayUnit.IOPS => (r.ReadIops, r.WriteIops),
+        DisplayUnit.Us => (r.ReadLatencyUs, r.WriteLatencyUs),
+        _ => (r.ReadMBps, r.WriteMBps)
+    };
 
-    public double ReadIops { get; private set; }
-    public double WriteIops { get; private set; }
-    public double ReadLatencyUs { get; private set; }
-    public double WriteLatencyUs { get; private set; }
-    public double ReadMBps => _readMBps;
-    public double WriteMBps => _writeMBps;
-
-    public TestRowControl()
+    public void Display(IReadOnlyList<QuickResult> results, DisplayUnit unit)
     {
-        InitializeComponent();
-        SizeChanged += (_, _) => UpdateBars();
-    }
-
-    public void SetAlternate(bool alt) => RootBorder.Background = alt ? AltBg : ClearBg;
-
-    public void Clear()
-    {
-        _readMBps = _writeMBps = 0;
-        ReadIops = WriteIops = 0;
-        ReadLatencyUs = WriteLatencyUs = 0;
-        ReadValue.Text = "—";
-        WriteValue.Text = "—";
-        ReadBar.Width = 0;
-        WriteBar.Width = 0;
-    }
-
-    public void SetValues(double readMBps, double writeMBps,
-        double readIops, double writeIops,
-        double readLatUs, double writeLatUs,
-        double scaleMax, DisplayUnit unit)
-    {
-        _readMBps = readMBps;
-        _writeMBps = writeMBps;
-        ReadIops = readIops;
-        WriteIops = writeIops;
-        ReadLatencyUs = readLatUs;
-        WriteLatencyUs = writeLatUs;
-        _scaleMax = Math.Max(scaleMax, 1);
-        _unit = unit;
-        RefreshText();
-        UpdateBars();
-    }
-
-    public void ApplyUnit(DisplayUnit unit, double scaleMax)
-    {
-        _unit = unit;
-        _scaleMax = Math.Max(scaleMax, 1);
-        RefreshText();
-        UpdateBars();
-    }
-
-    private void RefreshText()
-    {
-        ReadValue.Text = Format(_readMBps, ReadIops, ReadLatencyUs);
-        WriteValue.Text = Format(_writeMBps, WriteIops, WriteLatencyUs);
-    }
-
-    private string Format(double mbps, double iops, double latUs)
-    {
-        if (mbps <= 0 && iops <= 0) return "—";
-        return _unit switch
+        var result = results.FirstOrDefault(r => r.Name == NameText.Text);
+        if (result == null)
         {
-            DisplayUnit.GBps => (mbps / 1024.0).ToString("F3"),
-            DisplayUnit.IOPS => iops.ToString("N0"),
-            DisplayUnit.Us => latUs.ToString("F1"),
-            _ => mbps.ToString("F2")
+            ReadValue.Text = WriteValue.Text = "—";
+            ReadBar.Value = WriteBar.Value = 0;
+            return;
+        }
+
+        // Use one scale for all rows, including partial results during a test.
+        double max = results.Max(r =>
+        {
+            var pair = Values(r, unit);
+            return Math.Max(pair.Read, pair.Write);
+        });
+        var (read, write) = Values(result, unit);
+        string format = unit switch
+        {
+            DisplayUnit.GBps => "F3",
+            DisplayUnit.IOPS => "N0",
+            DisplayUnit.Us => "F1",
+            _ => "F2"
         };
-    }
-
-    private void UpdateBars()
-    {
-        double max = Math.Max(_scaleMax, 1);
-        double trackW = ReadTrack.Bounds.Width;
-        if (trackW <= 0) trackW = 200;
-
-        ReadBar.Width = Math.Max(0, Math.Min(trackW, trackW * (_readMBps / max)));
-        WriteBar.Width = Math.Max(0, Math.Min(trackW, trackW * (_writeMBps / max)));
+        ReadValue.Text = read.ToString(format);
+        WriteValue.Text = write.ToString(format);
+        ReadBar.Value = max > 0 ? read / max : 0;
+        WriteBar.Value = max > 0 ? write / max : 0;
     }
 }

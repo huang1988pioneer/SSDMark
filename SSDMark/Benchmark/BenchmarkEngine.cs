@@ -30,17 +30,16 @@ public sealed class BenchmarkEngine
         // Resolve path once and pin DriveRoot so we never fall back to system volume
         string volumeRoot = TestPathHelper.NormalizeRoot(config.DriveRoot);
         config.DriveRoot = volumeRoot;
-        string path = config.TestFilePath;
+        string? path = null;
         bool winDirect = config.DirectIo && NativeIO.SupportsWin32Unbuffered;
 
         try
         {
-            if (!TestPathHelper.IsPathOnVolume(path, volumeRoot))
-                throw new IOException(
-                    $"測試檔不在選定磁碟上。\n選定：{volumeRoot}\n檔案：{path}");
+            _ct.ThrowIfCancellationRequested();
 
             result.Drive = DriveInfoService.GetDetails(volumeRoot);
             EnsureFreeSpace(config);
+            path = TestPathHelper.ReserveTestFile(volumeRoot);
             Report($"測試位置：{path}", 1, null, null, null);
 
             int sector = (int)(result.Drive.BytesPerSector ?? 512);
@@ -71,7 +70,7 @@ public sealed class BenchmarkEngine
             await Task.Run(() => CreateTestFile(path, testSize, block, align, winDirect, config.DirectIo), _ct)
                 .ConfigureAwait(false);
 
-            Report("Transfer Rate (Read)…", 5, null, null, null);
+            Report("測量讀取速度…", 5, null, null, null);
             var readSamples = await Task.Run(
                 () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: false,
                     winDirect, config.DirectIo, align,
@@ -83,7 +82,7 @@ public sealed class BenchmarkEngine
                             Position = sample.Position,
                             ReadMBps = sample.MBps
                         };
-                        Report($"Read @ {sample.Position * 100:F1}%", p, liveSample, null, null);
+                        Report($"讀取位置 {sample.Position * 100:F1}%", p, liveSample, null, null);
                     }), _ct).ConfigureAwait(false);
 
             for (int i = 0; i < readSamples.Count; i++)
@@ -106,7 +105,7 @@ public sealed class BenchmarkEngine
 
             if (config.MeasureWrite)
             {
-                Report("Transfer Rate (Write)…", 60, null, null, result.BurstMBps);
+                Report("測量寫入速度…", 60, null, null, result.BurstMBps);
                 var writeSamples = await Task.Run(
                     () => MeasureTransferCurve(path, testSize, block, zoneBytes, samples, write: true,
                         winDirect, config.DirectIo, align,
@@ -119,7 +118,7 @@ public sealed class BenchmarkEngine
                                 WriteMBps = sample.MBps,
                                 ReadMBps = i < result.Samples.Count ? result.Samples[i].ReadMBps : 0
                             };
-                            Report($"Write @ {sample.Position * 100:F1}%", p, live, null, result.BurstMBps);
+                            Report($"寫入位置 {sample.Position * 100:F1}%", p, live, null, result.BurstMBps);
                         }), _ct).ConfigureAwait(false);
 
                 for (int i = 0; i < writeSamples.Count && i < result.Samples.Count; i++)
@@ -133,7 +132,7 @@ public sealed class BenchmarkEngine
                 }
             }
 
-            Report("Access Time…", 88, null, null, result.BurstMBps);
+            Report("測量存取時間…", 88, null, null, result.BurstMBps);
             result.AccessTimeMs = await Task.Run(
                 () => MeasureAccessTime(path, testSize, block, align, config.AccessTimeSamples, winDirect, config.DirectIo), _ct)
                 .ConfigureAwait(false);
@@ -150,7 +149,7 @@ public sealed class BenchmarkEngine
         }
         finally
         {
-            TryDelete(path);
+            if (path != null) TryDelete(path);
             swTotal.Stop();
             result.Elapsed = swTotal.Elapsed;
         }
@@ -322,7 +321,7 @@ public sealed class BenchmarkEngine
                 long off = rng.NextInt64(0, blocks) * blockSize;
                 var sw = Stopwatch.StartNew();
                 fs.Seek(off, SeekOrigin.Begin);
-                fs.Read(buf, 0, blockSize);
+                fs.ReadExactly(buf, 0, blockSize);
                 sw.Stop();
                 totalMs += sw.Elapsed.TotalMilliseconds;
             }
@@ -347,13 +346,11 @@ public sealed class BenchmarkEngine
     private void CreateTestFile(string path, long testSize, int blockSize, int align, bool winDirect, bool disableCache)
     {
         _ct.ThrowIfCancellationRequested();
-        TryDelete(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
 
         if (winDirect)
         {
             using var handle = NativeIO.OpenUnbuffered(
-                path, NativeIO.GenericReadWrite, NativeIO.CreateAlways, NativeIO.FileFlagSequentialScan);
+                path, NativeIO.GenericReadWrite, NativeIO.OpenExisting, NativeIO.FileFlagSequentialScan);
             NativeIO.Seek(handle, testSize);
             if (!NativeIO.SetEndOfFile(handle))
                 throw new IOException($"SetEndOfFile failed (Win32 {Marshal.GetLastWin32Error()}).");
@@ -378,7 +375,7 @@ public sealed class BenchmarkEngine
         else
         {
             using var fs = NativeIO.OpenBuffered(
-                path, FileMode.Create, FileAccess.Write, FileShare.None,
+                path, FileMode.Open, FileAccess.Write, FileShare.None,
                 blockSize, sequential: true, writeThrough: true, disableCache: disableCache);
             fs.SetLength(testSize);
             byte[] buf = new byte[blockSize];

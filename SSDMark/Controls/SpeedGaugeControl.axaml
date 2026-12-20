@@ -28,7 +28,7 @@
       </StackPanel>
     </Grid>
 
-    <Grid Grid.Row="2" Margin="16,0,16,0">
+    <Grid Grid.Row="2" x:Name="ScaleLabels" HorizontalAlignment="Center">
       <TextBlock x:Name="MinLabel" Text="0" FontSize="10" Foreground="#959FAE"
                  HorizontalAlignment="Left"/>
       <TextBlock x:Name="MaxLabel" Text="8000" FontSize="10" Foreground="#959FAE"
