@@ -4,7 +4,7 @@
 
 SSDMark 是以 Avalonia 開發的磁碟效能工具，支援 **macOS、Windows 和 Linux**。
 
-**[下載 SSDMark v1.3.0 DMG（macOS · Apple Silicon／arm64）](https://github.com/huang1988pioneer/SSDMark/releases/download/v1.3.0/SSDMark-v1.3.0-osx-arm64.dmg)** · [版本說明](https://github.com/huang1988pioneer/SSDMark/releases/tag/v1.3.0)
+**[下載 SSDMark v1.3.1 DMG（macOS · Apple Silicon／arm64）](https://github.com/huang1988pioneer/SSDMark/releases/download/v1.3.1/SSDMark-v1.3.1-osx-arm64.dmg)** · [版本說明](https://github.com/huang1988pioneer/SSDMark/releases/tag/v1.3.1)
 
 開啟 DMG，將 SSDMark.app 拖到「應用程式」資料夾，再按兩下啟動。此版本已內含 .NET，採用本機臨時簽章，尚未經 Apple 公證。
 
